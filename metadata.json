@@ -1,0 +1,6 @@
+{
+  "name": "Intel SFI Module Studio",
+  "description": "Arsitek Kurikulum & Studio Generator Modul Resmi Intel® Skills for Innovation (SFI) dengan Panduan Pendidik A4, Teacher Deck 16:9, LKPD Adaptif Usia, Working Files, dan Ekspor Google Workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
