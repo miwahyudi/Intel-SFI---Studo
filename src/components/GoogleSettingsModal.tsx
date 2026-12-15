@@ -1,5 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, RotateCcw, Settings, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  RotateCcw,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   DEFAULT_CONFIGURED_OAUTH_CLIENT_ID,
   getEffectiveGoogleClientId,
@@ -9,43 +21,82 @@ import {
   saveCustomGoogleClientId,
   WORKSPACE_SCOPES,
 } from '../services/googleWorkspace';
+import {
+  getEffectiveClientGeminiApiKey,
+  getEnvGeminiApiKey,
+  getGeminiApiKeySource,
+  getSavedGeminiApiKey,
+  saveGeminiApiKey,
+} from '../services/geminiApiClient';
 
 interface GoogleSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  hasServerGeminiKey?: boolean;
+  missingGeminiKeyPrompt?: string | null;
   onSaved?: (effectiveClientId: string) => void;
+}
+
+function maskKeyPreview(key: string): string {
+  if (!key) return '';
+  if (key.length <= 10) return '••••••••';
+  return `${key.slice(0, 6)}••••••••••••${key.slice(-4)}`;
 }
 
 export function GoogleSettingsModal({
   isOpen,
   onClose,
+  hasServerGeminiKey = false,
+  missingGeminiKeyPrompt = null,
   onSaved,
 }: GoogleSettingsModalProps) {
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [clientIdInput, setClientIdInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const geminiInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
+      setGeminiKeyInput(getSavedGeminiApiKey());
+      setShowGeminiKey(false);
       setClientIdInput(getSavedCustomGoogleClientId());
       setSavedNotice(false);
+      if (missingGeminiKeyPrompt) {
+        setTimeout(() => {
+          geminiInputRef.current?.focus();
+        }, 60);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, missingGeminiKeyPrompt]);
 
   if (!isOpen) return null;
+
+  const geminiSource = getGeminiApiKeySource(hasServerGeminiKey);
+  const effectiveClientGeminiKey = getEffectiveClientGeminiApiKey();
+  const envGeminiKey = getEnvGeminiApiKey();
+
+  const geminiSourceLabel: Record<typeof geminiSource, string> = {
+    localStorage: 'Kunci Pribadi (localStorage browser)',
+    env: 'Environment (VITE_GEMINI_API_KEY)',
+    server: 'Server Environment (Aktif)',
+    none: 'Belum Diatur',
+  };
 
   const source = getGoogleClientIdSource();
   const effectiveId = getEffectiveGoogleClientId();
   const envClientId = getEnvGoogleClientId();
 
   const sourceLabel: Record<typeof source, string> = {
-    localStorage: 'Kustom (disimpan di localStorage browser)',
-    env: 'Environment Variable (VITE_GOOGLE_CLIENT_ID)',
-    default: 'Bawaan Terkonfigurasi (OAuth Client ID Aplikasi)',
+    localStorage: 'Kustom (localStorage browser)',
+    env: 'Environment (VITE_GOOGLE_CLIENT_ID)',
+    default: 'Bawaan Aplikasi',
     none: 'Belum Diatur',
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    saveGeminiApiKey(geminiKeyInput);
     saveCustomGoogleClientId(clientIdInput);
     const nextEffective = getEffectiveGoogleClientId();
     setSavedNotice(true);
@@ -53,16 +104,18 @@ export function GoogleSettingsModal({
     setTimeout(() => {
       setSavedNotice(false);
       onClose();
-    }, 800);
+    }, 550);
   };
 
   const handleReset = () => {
+    setGeminiKeyInput('');
+    saveGeminiApiKey('');
     setClientIdInput('');
     saveCustomGoogleClientId('');
     const nextEffective = getEffectiveGoogleClientId();
     onSaved?.(nextEffective);
     setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1500);
+    setTimeout(() => setSavedNotice(false), 1200);
   };
 
   return (
@@ -72,19 +125,19 @@ export function GoogleSettingsModal({
       aria-modal="true"
       aria-labelledby="google-settings-title"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#0068B5] flex items-center justify-center shrink-0">
               <Settings className="w-4 h-4" />
             </div>
             <div>
               <h2 id="google-settings-title" className="text-sm font-semibold text-slate-900">
-                Pengaturan Google OAuth Client ID
+                Pengaturan API &amp; Google Workspace
               </h2>
               <p className="text-xs text-slate-500">
-                Google Identity Services (Client-Side OAuth 2.0)
+                Gemini API Key (AI) · Google OAuth Client ID (Drive, Docs, Slides)
               </p>
             </div>
           </div>
@@ -98,29 +151,113 @@ export function GoogleSettingsModal({
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-5 space-y-4">
-          {/* Active Client ID Status */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
+        <form onSubmit={handleSave} className="p-5 space-y-5 overflow-y-auto">
+          {/* Prompt Banner when triggered automatically due to missing/invalid Gemini API Key */}
+          {missingGeminiKeyPrompt && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1 leading-relaxed">
+                <div className="font-semibold text-amber-950">
+                  Diperlukan Gemini API Key untuk Melanjutkan
+                </div>
+                <p>{missingGeminiKeyPrompt}</p>
+              </div>
+            </div>
+          )}
+
+          {/* ================= SECTION 1: GEMINI API KEY ================= */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-slate-600">Status Client ID Aktif</span>
+              <label
+                htmlFor="gemini-api-key-input"
+                className="flex items-center gap-1.5 text-xs font-bold text-slate-900"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#0068B5]" />
+                Gemini API Key (Wajib untuk Audit &amp; Generate)
+              </label>
+              <span
+                className={`text-[11px] font-semibold ${
+                  geminiSource === 'none' ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              >
+                {geminiSourceLabel[geminiSource]}
+              </span>
+            </div>
+
+            <div className="relative">
+              <input
+                ref={geminiInputRef}
+                id="gemini-api-key-input"
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="AIzaSy... (Tempel Gemini API Key gratis dari Google AI Studio)"
+                className="w-full rounded-lg border border-slate-300 bg-white pl-3 pr-10 py-2.5 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:border-[#0068B5] focus:outline-none focus:ring-2 focus:ring-[#0068B5]/15"
+              />
+              <button
+                type="button"
+                onClick={() => setShowGeminiKey((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+                title={showGeminiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                aria-label={showGeminiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+              >
+                {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-[#0068B5] hover:text-[#004A86] inline-flex items-center gap-1 underline underline-offset-2"
+              >
+                Dapatkan Gemini API Key gratis di Google AI Studio
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              {effectiveClientGeminiKey && (
+                <span className="font-mono text-slate-500">
+                  Aktif: {maskKeyPreview(effectiveClientGeminiKey)}
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600 leading-relaxed space-y-1">
+              <p>
+                Disimpan secara lokal di <code className="font-mono text-slate-800">localStorage</code> browser Anda dan tidak pernah dimasukkan ke repository publik GitHub. Fallback otomatis ke{' '}
+                <code className="font-mono text-slate-800">VITE_GEMINI_API_KEY</code>
+                {envGeminiKey ? ' (terdeteksi)' : ''}
+                {hasServerGeminiKey ? ' atau konfigurasi server lokal (aktif)' : ''}.
+              </p>
+              <p className="text-slate-500">
+                Catatan keamanan: Jangan bagikan kunci API pribadi Anda dan gunakan perangkat tepercaya saat menyimpannya di browser.
+              </p>
+            </div>
+          </div>
+
+          <hr className="border-slate-200" />
+
+          {/* ================= SECTION 2: GOOGLE OAUTH CLIENT ID ================= */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="custom-google-client-id"
+                className="flex items-center gap-1.5 text-xs font-bold text-slate-900"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#0068B5]" />
+                GOOGLE_CLIENT_ID Kustom (Opsional)
+              </label>
               <span className="text-[11px] font-semibold text-[#0068B5]">
                 {sourceLabel[source]}
               </span>
             </div>
-            <div className="text-[11px] font-mono text-slate-800 break-all bg-white border border-slate-200 rounded px-2.5 py-1.5">
-              {effectiveId || 'Belum ada Client ID aktif'}
-            </div>
-          </div>
 
-          {/* Custom GOOGLE_CLIENT_ID Input */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="custom-google-client-id"
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-800"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-[#0068B5]" />
-              GOOGLE_CLIENT_ID Kustom (Opsional — disimpan di localStorage)
-            </label>
+            <div className="text-[11px] font-mono text-slate-700 break-all bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
+              Aktif: {effectiveId || 'Belum ada Client ID aktif'}
+            </div>
+
             <input
               id="custom-google-client-id"
               type="text"
@@ -130,35 +267,35 @@ export function GoogleSettingsModal({
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:border-[#0068B5] focus:outline-none focus:ring-2 focus:ring-[#0068B5]/15"
             />
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Kosongkan kolom ini untuk menggunakan fallback otomatis dari{' '}
+              Kosongkan untuk menggunakan fallback otomatis dari{' '}
               <code className="font-mono text-slate-700">VITE_GOOGLE_CLIENT_ID</code>
               {envClientId ? ' (terdeteksi)' : ''} atau konfigurasi OAuth bawaan aplikasi
               {DEFAULT_CONFIGURED_OAUTH_CLIENT_ID ? ' (tersedia)' : ''}.
             </p>
-          </div>
 
-          {/* Scopes Info */}
-          <div className="rounded-lg bg-sky-50/70 border border-sky-200/80 p-3 space-y-1.5">
-            <div className="text-[11px] font-semibold text-[#004A86] flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#0068B5]" />
-              Izin Akses Client-Side (Token hanya disimpan di memori sesi)
+            {/* Scopes Info */}
+            <div className="rounded-lg bg-sky-50/70 border border-sky-200/80 p-3 space-y-1.5">
+              <div className="text-[11px] font-semibold text-[#004A86] flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#0068B5]" />
+                Izin Akses Google Workspace (Client-Side OAuth 2.0)
+              </div>
+              <ul className="text-[11px] font-mono text-slate-600 space-y-0.5 pl-5 list-disc">
+                {WORKSPACE_SCOPES.map((s) => (
+                  <li key={s} className="truncate">{s}</li>
+                ))}
+              </ul>
             </div>
-            <ul className="text-[11px] font-mono text-slate-600 space-y-0.5 pl-5 list-disc">
-              {WORKSPACE_SCOPES.map((s) => (
-                <li key={s} className="truncate">{s}</li>
-              ))}
-            </ul>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
               onClick={handleReset}
               className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Gunakan Default
+              Reset Kunci Kustom
             </button>
 
             <div className="flex items-center gap-2">
@@ -179,7 +316,7 @@ export function GoogleSettingsModal({
                     Tersimpan
                   </>
                 ) : (
-                  'Simpan Client ID'
+                  'Simpan Pengaturan'
                 )}
               </button>
             </div>

@@ -42,6 +42,10 @@ import {
   type WorkspaceExportActionKind,
 } from './components/GoogleWorkspaceModal';
 import { GoogleSettingsModal } from './components/GoogleSettingsModal';
+import {
+  PrintPreviewModal,
+  type PrintArtifactKind,
+} from './components/PrintPreviewModal';
 import { ArchiveDrawer } from './components/ArchiveDrawer';
 import { downloadCompleteZipBundle } from './services/exportZip';
 import {
@@ -52,7 +56,14 @@ import {
   type GoogleUserProfile,
   type WorkspaceExportResult,
 } from './services/googleWorkspace';
-import { fetchJsonSafe } from './services/httpClient';
+import {
+  hasAvailableGeminiApiKey,
+  probeBackendGeminiStatus,
+  runAuditMaterialAi,
+  runStage1GenerateAi,
+  runStage2GenerateAi,
+  runStage3GenerateAi,
+} from './services/geminiApiClient';
 import { MAX_EXTRACTED_TEXT_CHARS } from './services/pdfClientParser';
 
 type WorkspaceTab = 'educator' | 'deck' | 'worksheet' | 'working';
@@ -100,6 +111,9 @@ export default function App() {
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [isGoogleModalOpen, setIsGoogleModalOpen] = useState(false);
   const [isGoogleSettingsOpen, setIsGoogleSettingsOpen] = useState(false);
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
+  const [printPreviewArtifact, setPrintPreviewArtifact] =
+    useState<PrintArtifactKind>('educator');
   const [googleModalInitialAction, setGoogleModalInitialAction] =
     useState<WorkspaceExportActionKind | null>(null);
   const [isZipping, setIsZipping] = useState(false);
@@ -135,6 +149,17 @@ export default function App() {
   const [hasGoogleToken, setHasGoogleToken] = useState(false);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [landingAuthError, setLandingAuthError] = useState<string | null>(null);
+
+  // Gemini API Key availability & modal gate (ready for GitHub Pages / Static Hosting)
+  const [hasServerGeminiKey, setHasServerGeminiKey] = useState(false);
+  const [missingGeminiKeyPrompt, setMissingGeminiKeyPrompt] = useState<string | null>(null);
+  const [pendingAiTrigger, setPendingAiTrigger] = useState<'audit' | 'generate' | null>(null);
+
+  useEffect(() => {
+    void probeBackendGeminiStatus().then((status) => {
+      setHasServerGeminiKey(status.hasServerGeminiKey);
+    });
+  }, []);
 
   useEffect(() => {
     const unsub = initGoogleAuth(
@@ -230,13 +255,43 @@ export default function App() {
     };
   };
 
-  // Page 1: Run Document Reading & Audit (schema_step0_audit.json)
+  const isGeminiKeyErrorMessage = (msg: string): boolean => {
+    const lower = msg.toLowerCase();
+    return (
+      lower.includes('gemini_api_key') ||
+      lower.includes('api key tidak valid') ||
+      lower.includes('api_key_invalid') ||
+      lower.includes('belum terisi') ||
+      lower.includes('401')
+    );
+  };
+
+  const ensureGeminiKeyOrOpenModal = async (
+    actionType: 'audit' | 'generate' | null
+  ): Promise<boolean> => {
+    const status = await probeBackendGeminiStatus();
+    setHasServerGeminiKey(status.hasServerGeminiKey);
+    if (hasAvailableGeminiApiKey(status.hasServerGeminiKey)) {
+      return true;
+    }
+    setPendingAiTrigger(actionType);
+    setMissingGeminiKeyPrompt(
+      'GEMINI_API_KEY belum terisi. Tempelkan Gemini API Key gratis Anda dari Google AI Studio agar proses Audit dan Generate modul Intel® SFI dapat berjalan.'
+    );
+    setIsGoogleSettingsOpen(true);
+    return false;
+  };
+
+  // Page 1: Run Document Reading & Audit (schema_step0_agent_audit.json)
   const handleRunDocumentAudit = async () => {
     const safeRawText = config.rawText.trim().slice(0, MAX_EXTRACTED_TEXT_CHARS);
     if (!safeRawText) {
       setAuditError('Masukkan teks materi mentah atau unggah berkas sumber terlebih dahulu.');
       return;
     }
+
+    const hasKey = await ensureGeminiKeyOrOpenModal('audit');
+    if (!hasKey) return;
 
     setIsAuditing(true);
     setAuditError(null);
@@ -245,18 +300,7 @@ export default function App() {
     );
 
     try {
-      const result = await fetchJsonSafe<SfiDocumentAuditResult>(
-        '/api/audit-material',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rawText: safeRawText }),
-        },
-        {
-          maxRetries: 2,
-          onStatus: (msg) => setAuditStatusMessage(msg),
-        }
-      );
+      const result = await runAuditMaterialAi(safeRawText, (msg) => setAuditStatusMessage(msg));
       setAuditResult(result);
       const gaps = result.sfi_gap_recommendations ?? [];
       setEditedGapAdditions(gaps.map((g) => g.suggested_addition));
@@ -268,7 +312,13 @@ export default function App() {
       const msg =
         err instanceof Error ? err.message : 'Gagal menjalankan audit kesiapan dokumen.';
       setAuditError(msg);
-      showToast(msg);
+      if (isGeminiKeyErrorMessage(msg)) {
+        setPendingAiTrigger('audit');
+        setMissingGeminiKeyPrompt(msg);
+        setIsGoogleSettingsOpen(true);
+      } else {
+        showToast(msg);
+      }
     } finally {
       setIsAuditing(false);
       setAuditStatusMessage('');
@@ -353,6 +403,9 @@ export default function App() {
       return;
     }
 
+    const hasKey = await ensureGeminiKeyOrOpenModal('generate');
+    if (!hasKey) return;
+
     setProgress({
       active: true,
       currentStage: 1,
@@ -364,29 +417,21 @@ export default function App() {
 
     try {
       // STAGE 1: Educator Guide
-      const stage1 = await fetchJsonSafe<Stage1Payload>(
-        '/api/generate/stage-1',
+      const stage1 = await runStage1GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            rawText: combinedRawText,
-            moduleTitle: activeConfig.moduleTitle,
-            ageGroup: activeConfig.ageGroup,
-            topics: activeConfig.topics,
-            subjectArea: activeConfig.subjectArea,
-            specificSubjects: activeConfig.specificSubjects,
-            totalDurationMinutes: activeConfig.totalDurationMinutes,
-          }),
+          rawText: combinedRawText,
+          moduleTitle: activeConfig.moduleTitle,
+          ageGroup: activeConfig.ageGroup,
+          topics: activeConfig.topics,
+          subjectArea: activeConfig.subjectArea,
+          specificSubjects: activeConfig.specificSubjects,
+          totalDurationMinutes: activeConfig.totalDurationMinutes,
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) =>
-            setProgress((prev) => ({
-              ...prev,
-              statusMessage: `Tahap 1: ${msg}`,
-            })),
-        }
+        (msg) =>
+          setProgress((prev) => ({
+            ...prev,
+            statusMessage: `Tahap 1: ${msg}`,
+          }))
       );
 
       // STAGE 2: Teacher Deck Slides synchronized 1:1 with Stage 1
@@ -398,24 +443,16 @@ export default function App() {
           'Tahap 2: Membangun Teacher Deck 16:9 & Speaker Notes sinkron 100% dengan nomor slide...',
       });
 
-      const stage2 = await fetchJsonSafe<Stage2Payload>(
-        '/api/generate/stage-2',
+      const stage2 = await runStage2GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            stage1,
-            rawText: combinedRawText,
-          }),
+          stage1,
+          rawText: combinedRawText,
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) =>
-            setProgress((prev) => ({
-              ...prev,
-              statusMessage: `Tahap 2: ${msg}`,
-            })),
-        }
+        (msg) =>
+          setProgress((prev) => ({
+            ...prev,
+            statusMessage: `Tahap 2: ${msg}`,
+          }))
       );
 
       // STAGE 3: Adaptive Student Worksheet & Working Files Bundle
@@ -426,25 +463,17 @@ export default function App() {
         statusMessage: `Tahap 3: Mengadaptasi Student Worksheet (${activeConfig.ageGroup}) & menyusun Working Files Bundle...`,
       });
 
-      const stage3 = await fetchJsonSafe<Stage3Payload>(
-        '/api/generate/stage-3',
+      const stage3 = await runStage3GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            stage1,
-            teacher_deck_slides: stage2.teacher_deck_slides,
-            rawText: combinedRawText,
-          }),
+          stage1,
+          teacher_deck_slides: stage2.teacher_deck_slides,
+          rawText: combinedRawText,
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) =>
-            setProgress((prev) => ({
-              ...prev,
-              statusMessage: `Tahap 3: ${msg}`,
-            })),
-        }
+        (msg) =>
+          setProgress((prev) => ({
+            ...prev,
+            statusMessage: `Tahap 3: ${msg}`,
+          }))
       );
 
       const fullPackage: SfiModulePackageV2 = {
@@ -478,46 +507,46 @@ export default function App() {
         active: false,
         error: message,
       }));
+      if (isGeminiKeyErrorMessage(message)) {
+        setPendingAiTrigger('generate');
+        setMissingGeminiKeyPrompt(message);
+        setIsGoogleSettingsOpen(true);
+      }
     }
   };
 
   // Per-Artifact AI Regeneration Handlers (on Page 3 Workspace)
   const handleRegenerateStage1 = async (instruction: string) => {
+    const hasKey = await ensureGeminiKeyOrOpenModal(null);
+    if (!hasKey) return;
+
     setRegenStage(1);
     const safeRawText = (config.rawText || pkg.cover_summary.summary)
       .trim()
       .slice(0, MAX_EXTRACTED_TEXT_CHARS);
     try {
-      const data = await fetchJsonSafe<Stage1Payload>(
-        '/api/generate/stage-1',
+      const data = await runStage1GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            rawText: safeRawText,
-            moduleTitle: pkg.metadata.title,
-            ageGroup: pkg.metadata.age_group,
-            topics: pkg.metadata.topics,
-            subjectArea: pkg.metadata.subject_area,
-            specificSubjects: pkg.metadata.specific_subjects,
-            totalDurationMinutes: pkg.metadata.total_duration_minutes,
-            revisionInstruction:
-              instruction || 'Perkaya detail operasional dan rubrik penilaian Panduan Pendidik.',
-            existingStage1: {
-              metadata: pkg.metadata,
-              cover_summary: pkg.cover_summary,
-              section_1_overview: pkg.section_1_overview,
-              section_2_preparation: pkg.section_2_preparation,
-              section_3_activity_guide: pkg.section_3_activity_guide,
-              section_4_troubleshooting: pkg.section_4_troubleshooting,
-              section_5_assessment_rubric: pkg.section_5_assessment_rubric,
-            },
-          }),
+          rawText: safeRawText,
+          moduleTitle: pkg.metadata.title,
+          ageGroup: pkg.metadata.age_group,
+          topics: pkg.metadata.topics,
+          subjectArea: pkg.metadata.subject_area,
+          specificSubjects: pkg.metadata.specific_subjects,
+          totalDurationMinutes: pkg.metadata.total_duration_minutes,
+          revisionInstruction:
+            instruction || 'Perkaya detail operasional dan rubrik penilaian Panduan Pendidik.',
+          existingStage1: {
+            metadata: pkg.metadata,
+            cover_summary: pkg.cover_summary,
+            section_1_overview: pkg.section_1_overview,
+            section_2_preparation: pkg.section_2_preparation,
+            section_3_activity_guide: pkg.section_3_activity_guide,
+            section_4_troubleshooting: pkg.section_4_troubleshooting,
+            section_5_assessment_rubric: pkg.section_5_assessment_rubric,
+          },
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) => showToast(msg),
-        }
+        (msg) => showToast(msg)
       );
       const nextPkg: SfiModulePackageV2 = {
         ...pkg,
@@ -527,35 +556,36 @@ export default function App() {
       upsertActiveArchive(nextPkg, media, false);
       showToast('Panduan Pendidik (Tahap 1) berhasil diperbarui.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 1.');
+      const msg = err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 1.';
+      if (isGeminiKeyErrorMessage(msg)) {
+        setMissingGeminiKeyPrompt(msg);
+        setIsGoogleSettingsOpen(true);
+      } else {
+        showToast(msg);
+      }
     } finally {
       setRegenStage(0);
     }
   };
 
   const handleRegenerateStage2 = async (instruction: string) => {
+    const hasKey = await ensureGeminiKeyOrOpenModal(null);
+    if (!hasKey) return;
+
     setRegenStage(2);
     const safeRawText = (config.rawText || pkg.cover_summary.summary)
       .trim()
       .slice(0, MAX_EXTRACTED_TEXT_CHARS);
     try {
-      const data = await fetchJsonSafe<Stage2Payload>(
-        '/api/generate/stage-2',
+      const data = await runStage2GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            stage1: pkg,
-            rawText: safeRawText,
-            revisionInstruction:
-              instruction || 'Perkaya Speaker Notes dan pertanyaan pemantik pada Teacher Deck.',
-            existingSlides: pkg.teacher_deck_slides,
-          }),
+          stage1: pkg,
+          rawText: safeRawText,
+          revisionInstruction:
+            instruction || 'Perkaya Speaker Notes dan pertanyaan pemantik pada Teacher Deck.',
+          existingSlides: pkg.teacher_deck_slides,
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) => showToast(msg),
-        }
+        (msg) => showToast(msg)
       );
       const nextPkg: SfiModulePackageV2 = {
         ...pkg,
@@ -566,35 +596,36 @@ export default function App() {
       upsertActiveArchive(nextPkg, media, false);
       showToast('Teacher Deck 16:9 (Tahap 2) berhasil diperbarui.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 2.');
+      const msg = err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 2.';
+      if (isGeminiKeyErrorMessage(msg)) {
+        setMissingGeminiKeyPrompt(msg);
+        setIsGoogleSettingsOpen(true);
+      } else {
+        showToast(msg);
+      }
     } finally {
       setRegenStage(0);
     }
   };
 
   const handleRegenerateStage3 = async (instruction: string) => {
+    const hasKey = await ensureGeminiKeyOrOpenModal(null);
+    if (!hasKey) return;
+
     setRegenStage(3);
     const safeRawText = (config.rawText || pkg.cover_summary.summary)
       .trim()
       .slice(0, MAX_EXTRACTED_TEXT_CHARS);
     try {
-      const data = await fetchJsonSafe<Stage3Payload>(
-        '/api/generate/stage-3',
+      const data = await runStage3GenerateAi(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            stage1: pkg,
-            teacher_deck_slides: pkg.teacher_deck_slides,
-            rawText: safeRawText,
-            revisionInstruction:
-              instruction || 'Tingkatkan adaptasi LKPD dan kelengkapan Working Files.',
-          }),
+          stage1: pkg,
+          teacher_deck_slides: pkg.teacher_deck_slides,
+          rawText: safeRawText,
+          revisionInstruction:
+            instruction || 'Tingkatkan adaptasi LKPD dan kelengkapan Working Files.',
         },
-        {
-          maxRetries: 2,
-          onStatus: (msg) => showToast(msg),
-        }
+        (msg) => showToast(msg)
       );
       const nextPkg: SfiModulePackageV2 = {
         ...pkg,
@@ -605,33 +636,36 @@ export default function App() {
       upsertActiveArchive(nextPkg, media, false);
       showToast('LKPD & Working Files (Tahap 3) berhasil diperbarui.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 3.');
+      const msg = err instanceof Error ? err.message : 'Gagal meregenerasi Tahap 3.';
+      if (isGeminiKeyErrorMessage(msg)) {
+        setMissingGeminiKeyPrompt(msg);
+        setIsGoogleSettingsOpen(true);
+      } else {
+        showToast(msg);
+      }
     } finally {
       setRegenStage(0);
     }
   };
 
-  // Precision Print Handler (A4 Portrait for Educator Guide & Worksheet, A4 Landscape for Teacher Deck)
-  const triggerPrecisionPrint = (mode: 'a4' | 'deck') => {
-    document.body.classList.remove('print-mode-a4', 'print-mode-deck');
-    document.body.classList.add(mode === 'deck' ? 'print-mode-deck' : 'print-mode-a4');
-    setTimeout(() => {
-      window.print();
-    }, 80);
+  // Open Print Preview Modal for selective page/slide & A4/Landscape layout control
+  const openPrintPreview = (artifact: PrintArtifactKind) => {
+    setPrintPreviewArtifact(artifact);
+    setIsPrintPreviewOpen(true);
   };
 
   const handlePrimaryPrintClick = () => {
     if (currentPage !== 'WORKSPACE') {
       navigateToPage('WORKSPACE');
+      openPrintPreview('educator');
       return;
     }
     if (activeTab === 'deck') {
-      triggerPrecisionPrint('deck');
-    } else if (activeTab === 'working') {
-      setActiveTab('educator');
-      setTimeout(() => triggerPrecisionPrint('a4'), 120);
+      openPrintPreview('deck');
+    } else if (activeTab === 'worksheet') {
+      openPrintPreview('worksheet');
     } else {
-      triggerPrecisionPrint('a4');
+      openPrintPreview('educator');
     }
   };
 
@@ -758,10 +792,17 @@ export default function App() {
 
         <GoogleSettingsModal
           isOpen={isGoogleSettingsOpen}
-          onClose={() => setIsGoogleSettingsOpen(false)}
+          onClose={() => {
+            setIsGoogleSettingsOpen(false);
+            setMissingGeminiKeyPrompt(null);
+            setPendingAiTrigger(null);
+          }}
+          hasServerGeminiKey={hasServerGeminiKey}
+          missingGeminiKeyPrompt={missingGeminiKeyPrompt}
           onSaved={() => {
             setLandingAuthError(null);
-            showToast('Konfigurasi GOOGLE_CLIENT_ID berhasil disimpan.');
+            setMissingGeminiKeyPrompt(null);
+            showToast('Pengaturan Gemini API Key & Google Client ID berhasil disimpan.');
           }}
         />
 
@@ -783,7 +824,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F3F6FA]">
+    <div className="sfi-app-shell min-h-screen flex flex-col bg-[#F3F6FA]">
       {/* Top Header for Pages 1, 2, and 3 with Session Status (Google Profile + Logout OR Guest Login Google) */}
       <header className="no-print sticky top-0 z-40 h-[57px] bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-6">
         {/* Zone 1: Single-line Brand Wordmark */}
@@ -893,13 +934,16 @@ export default function App() {
             </button>
           )}
 
-          {/* Gear Icon Button for GOOGLE_CLIENT_ID Configuration */}
+          {/* Gear Icon Button for Gemini API Key & GOOGLE_CLIENT_ID Configuration */}
           <button
             type="button"
-            onClick={() => setIsGoogleSettingsOpen(true)}
+            onClick={() => {
+              setMissingGeminiKeyPrompt(null);
+              setIsGoogleSettingsOpen(true);
+            }}
             className="p-2 rounded-lg border border-slate-200 hover:border-[#0068B5] bg-white hover:bg-sky-50/60 text-slate-600 hover:text-[#0068B5] transition-colors shrink-0"
-            title="Pengaturan GOOGLE_CLIENT_ID"
-            aria-label="Pengaturan Google Client ID"
+            title="Pengaturan Gemini API Key & Google Client ID"
+            aria-label="Pengaturan Gemini API Key dan Google Client ID"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -1112,7 +1156,7 @@ export default function App() {
                     }
                     onRegenerateStage1={handleRegenerateStage1}
                     isRegenerating={regenStage === 1}
-                    onPrintA4={() => triggerPrecisionPrint('a4')}
+                    onPrintA4={() => openPrintPreview('educator')}
                     onExportGoogleDocs={() => {
                       setGoogleModalInitialAction('docs');
                       setIsGoogleModalOpen(true);
@@ -1139,7 +1183,7 @@ export default function App() {
                     }}
                     onRegenerateStage2={handleRegenerateStage2}
                     isRegenerating={regenStage === 2}
-                    onPrintDeck={() => triggerPrecisionPrint('deck')}
+                    onPrintDeck={() => openPrintPreview('deck')}
                     onExportGoogleSlides={() => {
                       setGoogleModalInitialAction('slides');
                       setIsGoogleModalOpen(true);
@@ -1153,7 +1197,7 @@ export default function App() {
                     onJumpToSlide={handleJumpToSlide}
                     onRegenerateStage3={handleRegenerateStage3}
                     isRegenerating={regenStage === 3}
-                    onPrintA4={() => triggerPrecisionPrint('a4')}
+                    onPrintA4={() => openPrintPreview('worksheet')}
                     onExportGoogleDocs={() => {
                       setGoogleModalInitialAction('worksheet_docs');
                       setIsGoogleModalOpen(true);
@@ -1201,8 +1245,40 @@ export default function App() {
 
       <GoogleSettingsModal
         isOpen={isGoogleSettingsOpen}
-        onClose={() => setIsGoogleSettingsOpen(false)}
-        onSaved={() => showToast('Konfigurasi GOOGLE_CLIENT_ID berhasil disimpan.')}
+        onClose={() => {
+          setIsGoogleSettingsOpen(false);
+          setMissingGeminiKeyPrompt(null);
+          setPendingAiTrigger(null);
+        }}
+        hasServerGeminiKey={hasServerGeminiKey}
+        missingGeminiKeyPrompt={missingGeminiKeyPrompt}
+        onSaved={() => {
+          setMissingGeminiKeyPrompt(null);
+          const trigger = pendingAiTrigger;
+          setPendingAiTrigger(null);
+          showToast('Pengaturan Gemini API Key & Google Client ID berhasil disimpan.');
+          if (trigger && hasAvailableGeminiApiKey(hasServerGeminiKey)) {
+            setTimeout(() => {
+              if (trigger === 'audit') {
+                void handleRunDocumentAudit();
+              } else if (trigger === 'generate') {
+                void handleGenerateFullPackage();
+              }
+            }, 620);
+          }
+        }}
+      />
+
+      <PrintPreviewModal
+        isOpen={isPrintPreviewOpen}
+        initialArtifact={printPreviewArtifact}
+        pkg={pkg}
+        media={media}
+        onClose={() => setIsPrintPreviewOpen(false)}
+        onJumpToSlide={(slideNumber) => {
+          setIsPrintPreviewOpen(false);
+          handleJumpToSlide(slideNumber);
+        }}
       />
 
       <ArchiveDrawer

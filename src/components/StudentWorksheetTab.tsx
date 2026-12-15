@@ -25,6 +25,47 @@ interface StudentWorksheetTabProps {
   onExportGoogleDocs?: () => void;
 }
 
+export interface WorksheetPrintSectionMeta {
+  id: string;
+  orderLabel: string;
+  title: string;
+  subtitle: string;
+}
+
+export function getWorksheetPrintSections(pkg: SfiModulePackageV2): WorksheetPrintSectionMeta[] {
+  const sections: WorksheetPrintSectionMeta[] = [
+    {
+      id: 'header',
+      orderLabel: 'Bag. 1',
+      title: 'Identitas Siswa & Misi Pembelajaran',
+      subtitle: 'Kotak Nama, Kelas, dan Mission Brief',
+    },
+  ];
+  pkg.student_worksheet.tasks.forEach((task) => {
+    sections.push({
+      id: `task-${task.task_number}`,
+      orderLabel: `Tugas ${task.task_number}`,
+      title: task.task_title,
+      subtitle: `${task.task_type} · ${task.linked_slide_range}`,
+    });
+  });
+  sections.push(
+    {
+      id: 'challenge',
+      orderLabel: 'Challenge',
+      title: 'Challenge Lab — Tantangan Penerapan',
+      subtitle: 'Batasan & Panduan Rancangan',
+    },
+    {
+      id: 'reflection',
+      orderLabel: 'Refleksi',
+      title: 'Refleksi & Ceklis Keterampilan Mandiri',
+      subtitle: `${pkg.student_worksheet.reflection.reflection_questions.length} pertanyaan · ${pkg.student_worksheet.reflection.skill_checklist.length} ceklis`,
+    }
+  );
+  return sections;
+}
+
 function WorksheetTaskRenderer({
   task,
   ageGroup,
@@ -213,6 +254,196 @@ function WorksheetTaskRenderer({
   );
 }
 
+export function StudentWorksheetDocument({
+  pkg,
+  onJumpToSlide,
+  selectedSectionIds,
+}: {
+  pkg: SfiModulePackageV2;
+  onJumpToSlide: (slideNumber: number) => void;
+  selectedSectionIds?: string[];
+}) {
+  const { metadata, student_worksheet } = pkg;
+  const isIncluded = (id: string) =>
+    !selectedSectionIds || selectedSectionIds.includes(id);
+
+  const visibleTasks = student_worksheet.tasks.filter((task) =>
+    isIncluded(`task-${task.task_number}`)
+  );
+
+  return (
+    <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+      {/* Running SFI Segmented Bar */}
+      <div className="flex w-full text-white text-[9.5pt]">
+        <div
+          className="px-4 py-2 font-semibold shrink-0"
+          style={{ backgroundColor: metadata.theme_styling.age_badge_hex }}
+        >
+          {student_worksheet.age_adaptation_level}
+        </div>
+        {metadata.topics.map((t, i) => (
+          <div
+            key={i}
+            className="px-3 py-2 flex-1 text-center truncate"
+            style={{ backgroundColor: getTopicMeta(t.topic_name).hex }}
+          >
+            {t.topic_name} | {t.sub_skill}
+          </div>
+        ))}
+      </div>
+
+      {/* LKPD Title Banner */}
+      <div
+        className="px-10 py-5 flex items-center justify-between gap-4 text-white"
+        style={{ backgroundColor: '#0068B5', borderBottom: '4px solid #00A3E0' }}
+      >
+        <div>
+          <div className="text-[9pt] text-sky-200 font-medium">
+            Lembar Kerja Peserta Didik (LKPD) · Intel® Skills for Innovation
+          </div>
+          <h1 className="text-[20pt] font-light leading-tight mt-0.5">{metadata.title}</h1>
+        </div>
+        <div className="text-right shrink-0 text-[9.5pt] tabular-nums">
+          <div className="font-semibold">{metadata.specific_subjects.join(', ')}</div>
+          <div className="text-sky-200">Estimasi: {student_worksheet.estimated_minutes} menit</div>
+        </div>
+      </div>
+
+      {/* Main Worksheet Body */}
+      <div className="px-10 py-6 flex-1 space-y-5">
+        {isIncluded('header') && (
+          <>
+            {/* Student Identity Box */}
+            <div className="sfi-avoid-break grid grid-cols-2 gap-x-6 gap-y-2.5 border border-slate-300 rounded-lg p-4 bg-slate-50/60 sfi-table-cell">
+              <div className="flex items-end gap-2">
+                <span className="font-semibold text-slate-700 shrink-0">Nama Lengkap:</span>
+                <span className="flex-1 border-b border-slate-400 h-4" />
+              </div>
+              <div className="flex items-end gap-2">
+                <span className="font-semibold text-slate-700 shrink-0">Kelas / Kelompok:</span>
+                <span className="flex-1 border-b border-slate-400 h-4" />
+              </div>
+              <div className="flex items-end gap-2">
+                <span className="font-semibold text-slate-700 shrink-0">Tanggal:</span>
+                <span className="flex-1 border-b border-slate-400 h-4" />
+              </div>
+              <div className="flex items-end gap-2">
+                <span className="font-semibold text-slate-700 shrink-0">Sekolah:</span>
+                <span className="flex-1 border-b border-slate-400 h-4" />
+              </div>
+            </div>
+
+            {/* Mission Brief */}
+            <div className="sfi-avoid-break rounded-lg border border-[#00A3E0] bg-sky-50/50 p-4 space-y-2">
+              <div className="flex items-center gap-2 text-[#0068B5] sfi-table-header">
+                <Compass className="w-4 h-4" />
+                <span>Misi Pembelajaran (Mission Brief)</span>
+              </div>
+              <p className="sfi-table-cell text-slate-800">{student_worksheet.mission_story}</p>
+              <div className="pt-2 border-t border-sky-200 sfi-table-cell text-slate-900">
+                <strong className="text-[#0068B5]">Tujuan Misi: </strong>
+                {student_worksheet.mission_goal}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Adaptive Tasks */}
+        {visibleTasks.length > 0 && (
+          <div className="space-y-4">
+            {visibleTasks.map((task) => (
+              <WorksheetTaskRenderer
+                key={task.task_number}
+                task={task}
+                ageGroup={student_worksheet.age_adaptation_level}
+                onJumpToSlide={onJumpToSlide}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Challenge Lab */}
+        {isIncluded('challenge') && (
+          <section className="sfi-avoid-break rounded-lg border border-slate-300 overflow-hidden">
+            <div className="bg-[#00285A] text-white px-4 py-2.5 sfi-table-header">
+              Challenge Lab — Tantangan Penerapan
+            </div>
+            <div className="p-4 space-y-3 bg-white sfi-table-cell text-slate-700">
+              <p className="font-medium text-slate-900">
+                {student_worksheet.challenge_lab.problem_statement}
+              </p>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="font-semibold text-[#0068B5] mb-1">Batasan / Syarat</div>
+                  <ul className="list-disc pl-4 space-y-1">
+                    {student_worksheet.challenge_lab.constraints.map((c, idx) => (
+                      <li key={idx}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <div className="font-semibold text-[#0068B5] mb-1">Panduan Rancangan</div>
+                  <ul className="list-disc pl-4 space-y-1">
+                    {student_worksheet.challenge_lab.design_prompts.map((p, idx) => (
+                      <li key={idx}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Reflection & Skill Checklist */}
+        {isIncluded('reflection') && (
+          <section className="sfi-avoid-break rounded-lg border border-slate-300 p-4 space-y-4 bg-white">
+            <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1 border-b border-[#00A3E0]">
+              Refleksi &amp; Ceklis Keterampilan Mandiri
+            </h3>
+
+            <div className="space-y-3">
+              {student_worksheet.reflection.reflection_questions.map((rq, idx) => (
+                <div key={idx} className="space-y-1.5">
+                  <div className="sfi-table-cell font-medium text-slate-900">
+                    {idx + 1}. {rq}
+                  </div>
+                  <div className="border-b border-dotted border-slate-400 h-5" />
+                  <div className="border-b border-dotted border-slate-400 h-5" />
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-2 border-t border-slate-200">
+              <div className="sfi-table-header text-slate-800 mb-2 flex items-center gap-1.5">
+                <CheckSquare className="w-4 h-4 text-[#0068B5]" />
+                Ceklis Keterampilan yang Sudah Aku Kuasai:
+              </div>
+              <div className="space-y-1.5 sfi-table-cell text-slate-700">
+                {student_worksheet.reflection.skill_checklist.map((item, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5">
+                    <span className="inline-block w-3.5 h-3.5 border border-slate-500 rounded-[2px] mt-1 shrink-0" />
+                    <span>{item}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* Standard A4 Footer */}
+      <footer className="mt-auto pt-3">
+        <div className="h-[2.5px] w-full bg-[#00A3E0]" />
+        <div className="px-10 py-3 flex items-center justify-between sfi-doc-footer text-slate-600">
+          <IntelWordmark color="#0068B5" />
+          <span>Student Worksheet · {student_worksheet.age_adaptation_level}</span>
+          <span>© Intel Corporation</span>
+        </div>
+      </footer>
+    </article>
+  );
+}
+
 export function StudentWorksheetTab({
   pkg,
   onJumpToSlide,
@@ -223,7 +454,7 @@ export function StudentWorksheetTab({
 }: StudentWorksheetTabProps) {
   const [showRegenBox, setShowRegenBox] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState('');
-  const { metadata, student_worksheet } = pkg;
+  const { student_worksheet } = pkg;
 
   const handleRunRegen = async () => {
     await onRegenerateStage3(regenPrompt.trim());
@@ -308,165 +539,7 @@ export function StudentWorksheetTab({
 
       {/* Printable A4 LKPD Document */}
       <div className="sfi-print-wrapper flex justify-center pb-10">
-        <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          {/* Running SFI Segmented Bar */}
-          <div className="flex w-full text-white text-[9.5pt]">
-            <div
-              className="px-4 py-2 font-semibold shrink-0"
-              style={{ backgroundColor: metadata.theme_styling.age_badge_hex }}
-            >
-              {student_worksheet.age_adaptation_level}
-            </div>
-            {metadata.topics.map((t, i) => (
-              <div
-                key={i}
-                className="px-3 py-2 flex-1 text-center truncate"
-                style={{ backgroundColor: getTopicMeta(t.topic_name).hex }}
-              >
-                {t.topic_name} | {t.sub_skill}
-              </div>
-            ))}
-          </div>
-
-          {/* LKPD Title Banner */}
-          <div
-            className="px-10 py-5 flex items-center justify-between gap-4 text-white"
-            style={{ backgroundColor: '#0068B5', borderBottom: '4px solid #00A3E0' }}
-          >
-            <div>
-              <div className="text-[9pt] text-sky-200 font-medium">
-                Lembar Kerja Peserta Didik (LKPD) · Intel® Skills for Innovation
-              </div>
-              <h1 className="text-[20pt] font-light leading-tight mt-0.5">{metadata.title}</h1>
-            </div>
-            <div className="text-right shrink-0 text-[9.5pt] tabular-nums">
-              <div className="font-semibold">{metadata.specific_subjects.join(', ')}</div>
-              <div className="text-sky-200">Estimasi: {student_worksheet.estimated_minutes} menit</div>
-            </div>
-          </div>
-
-          {/* Main Worksheet Body */}
-          <div className="px-10 py-6 flex-1 space-y-5">
-            {/* Student Identity Box */}
-            <div className="sfi-avoid-break grid grid-cols-2 gap-x-6 gap-y-2.5 border border-slate-300 rounded-lg p-4 bg-slate-50/60 sfi-table-cell">
-              <div className="flex items-end gap-2">
-                <span className="font-semibold text-slate-700 shrink-0">Nama Lengkap:</span>
-                <span className="flex-1 border-b border-slate-400 h-4" />
-              </div>
-              <div className="flex items-end gap-2">
-                <span className="font-semibold text-slate-700 shrink-0">Kelas / Kelompok:</span>
-                <span className="flex-1 border-b border-slate-400 h-4" />
-              </div>
-              <div className="flex items-end gap-2">
-                <span className="font-semibold text-slate-700 shrink-0">Tanggal:</span>
-                <span className="flex-1 border-b border-slate-400 h-4" />
-              </div>
-              <div className="flex items-end gap-2">
-                <span className="font-semibold text-slate-700 shrink-0">Sekolah:</span>
-                <span className="flex-1 border-b border-slate-400 h-4" />
-              </div>
-            </div>
-
-            {/* Mission Brief */}
-            <div className="sfi-avoid-break rounded-lg border border-[#00A3E0] bg-sky-50/50 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-[#0068B5] sfi-table-header">
-                <Compass className="w-4 h-4" />
-                <span>Misi Pembelajaran (Mission Brief)</span>
-              </div>
-              <p className="sfi-table-cell text-slate-800">{student_worksheet.mission_story}</p>
-              <div className="pt-2 border-t border-sky-200 sfi-table-cell text-slate-900">
-                <strong className="text-[#0068B5]">Tujuan Misi: </strong>
-                {student_worksheet.mission_goal}
-              </div>
-            </div>
-
-            {/* Adaptive Tasks */}
-            <div className="space-y-4">
-              {student_worksheet.tasks.map((task) => (
-                <WorksheetTaskRenderer
-                  key={task.task_number}
-                  task={task}
-                  ageGroup={student_worksheet.age_adaptation_level}
-                  onJumpToSlide={onJumpToSlide}
-                />
-              ))}
-            </div>
-
-            {/* Challenge Lab */}
-            <section className="sfi-avoid-break rounded-lg border border-slate-300 overflow-hidden">
-              <div className="bg-[#00285A] text-white px-4 py-2.5 sfi-table-header">
-                Challenge Lab — Tantangan Penerapan
-              </div>
-              <div className="p-4 space-y-3 bg-white sfi-table-cell text-slate-700">
-                <p className="font-medium text-slate-900">
-                  {student_worksheet.challenge_lab.problem_statement}
-                </p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <div className="font-semibold text-[#0068B5] mb-1">Batasan / Syarat</div>
-                    <ul className="list-disc pl-4 space-y-1">
-                      {student_worksheet.challenge_lab.constraints.map((c, idx) => (
-                        <li key={idx}>{c}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-[#0068B5] mb-1">Panduan Rancangan</div>
-                    <ul className="list-disc pl-4 space-y-1">
-                      {student_worksheet.challenge_lab.design_prompts.map((p, idx) => (
-                        <li key={idx}>{p}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Reflection & Skill Checklist */}
-            <section className="sfi-avoid-break rounded-lg border border-slate-300 p-4 space-y-4 bg-white">
-              <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1 border-b border-[#00A3E0]">
-                Refleksi &amp; Ceklis Keterampilan Mandiri
-              </h3>
-
-              <div className="space-y-3">
-                {student_worksheet.reflection.reflection_questions.map((rq, idx) => (
-                  <div key={idx} className="space-y-1.5">
-                    <div className="sfi-table-cell font-medium text-slate-900">
-                      {idx + 1}. {rq}
-                    </div>
-                    <div className="border-b border-dotted border-slate-400 h-5" />
-                    <div className="border-b border-dotted border-slate-400 h-5" />
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-2 border-t border-slate-200">
-                <div className="sfi-table-header text-slate-800 mb-2 flex items-center gap-1.5">
-                  <CheckSquare className="w-4 h-4 text-[#0068B5]" />
-                  Ceklis Keterampilan yang Sudah Aku Kuasai:
-                </div>
-                <div className="space-y-1.5 sfi-table-cell text-slate-700">
-                  {student_worksheet.reflection.skill_checklist.map((item, idx) => (
-                    <div key={idx} className="flex items-start gap-2.5">
-                      <span className="inline-block w-3.5 h-3.5 border border-slate-500 rounded-[2px] mt-1 shrink-0" />
-                      <span>{item}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          </div>
-
-          {/* Standard A4 Footer */}
-          <footer className="mt-auto pt-3">
-            <div className="h-[2.5px] w-full bg-[#00A3E0]" />
-            <div className="px-10 py-3 flex items-center justify-between sfi-doc-footer text-slate-600">
-              <IntelWordmark color="#0068B5" />
-              <span>Student Worksheet · {student_worksheet.age_adaptation_level}</span>
-              <span>© Intel Corporation</span>
-            </div>
-          </footer>
-        </article>
+        <StudentWorksheetDocument pkg={pkg} onJumpToSlide={onJumpToSlide} />
       </div>
     </div>
   );

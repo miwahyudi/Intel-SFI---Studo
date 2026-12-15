@@ -189,8 +189,8 @@ export function LandingPage({
                       type="button"
                       onClick={onOpenSettings}
                       className="p-2 rounded-lg border border-slate-200 hover:border-[#0068B5] bg-slate-50 hover:bg-sky-50 text-slate-500 hover:text-[#0068B5] transition-colors shrink-0"
-                      title="Periksa atau ganti GOOGLE_CLIENT_ID"
-                      aria-label="Pengaturan Google Client ID"
+                      title="Pengaturan Gemini API Key & Google Client ID"
+                      aria-label="Pengaturan Gemini API Key dan Google Client ID"
                     >
                       <Settings className="w-4 h-4" />
                     </button>

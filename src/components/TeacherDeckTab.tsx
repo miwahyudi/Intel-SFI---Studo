@@ -36,7 +36,7 @@ interface TeacherDeckTabProps {
   onExportGoogleSlides?: () => void;
 }
 
-function SlideCanvas16x9({
+export function SlideCanvas16x9({
   pkg,
   slide,
   media,
@@ -298,6 +298,48 @@ function SlideCanvas16x9({
           <span className="font-mono tabular-nums text-slate-700">{slide.slide_number}</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function TeacherDeckPrintSlide({
+  pkg,
+  slide,
+  media,
+  includeSpeakerNotes = true,
+  compact = false,
+}: {
+  pkg: SfiModulePackageV2;
+  slide: SfiTeacherDeckSlide;
+  media: SlideMediaMap;
+  includeSpeakerNotes?: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-3'}>
+      <SlideCanvas16x9 pkg={pkg} slide={slide} media={media} />
+      {includeSpeakerNotes && (
+        <div
+          className={`border border-slate-300 rounded bg-slate-50 ${
+            compact ? 'p-2.5 text-[8.5pt]' : 'p-3 text-[9pt]'
+          }`}
+        >
+          <div className="font-bold text-[#0068B5] mb-1">
+            Speaker Notes — Slide {slide.slide_number}: {slide.slide_title}
+          </div>
+          <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
+            {slide.educator_script_actions.map((act, idx) => (
+              <li key={idx}>{act}</li>
+            ))}
+          </ul>
+          {slide.guiding_questions && slide.guiding_questions.length > 0 && (
+            <div className="mt-1.5 pt-1.5 border-t border-slate-200 text-slate-600">
+              <strong className="text-[#0068B5]">Pertanyaan Pemantik: </strong>
+              {slide.guiding_questions.join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

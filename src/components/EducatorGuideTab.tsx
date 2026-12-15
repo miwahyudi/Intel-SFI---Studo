@@ -68,6 +68,21 @@ interface EducatorGuideTabProps {
   onExportGoogleDocs: () => void;
 }
 
+export interface EducatorGuidePageMeta {
+  pageNumber: number;
+  title: string;
+  subtitle: string;
+}
+
+export const EDUCATOR_GUIDE_PAGES: EducatorGuidePageMeta[] = [
+  { pageNumber: 1, title: 'Sampul & Ringkasan', subtitle: 'Tujuan, Hasil, Key Concepts & Software' },
+  { pageNumber: 2, title: '1. Ringkasan Pelajaran', subtitle: 'Alokasi Waktu & Keterampilan Inovasi' },
+  { pageNumber: 3, title: '2. Persiapan Sesi', subtitle: 'Logistik, Instalasi & Catatan' },
+  { pageNumber: 4, title: '3. Panduan Kegiatan', subtitle: 'Skenario Fasilitasi per Slide & Callout' },
+  { pageNumber: 5, title: '4. Tips Pemecahan Masalah', subtitle: 'Kesalahan & Masalah Umum' },
+  { pageNumber: 6, title: '5. Rubrik Penilaian', subtitle: 'Rubrik 5 Kolom & Penafian Intel SFI' },
+];
+
 /**
  * 1. Top Bar Multi-Warna (Tampil di bagian paling atas SETIAP halaman A4)
  * Gapless flex-row, height 36px, teks putih 9pt SemiBold:
@@ -210,19 +225,17 @@ function SfiContentPageFooter({
   );
 }
 
-export function EducatorGuideTab({
+export function EducatorGuidePage({
   pkg,
   media,
-  onUpdateCoverImage,
-  onRegenerateStage1,
-  isRegenerating,
-  onPrintA4,
-  onExportGoogleDocs,
-}: EducatorGuideTabProps) {
-  const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const [showRegenBox, setShowRegenBox] = useState(false);
-  const [regenPrompt, setRegenPrompt] = useState('');
-
+  pageNumber,
+  onTriggerCoverUpload,
+}: {
+  pkg: SfiModulePackageV2;
+  media: SlideMediaMap;
+  pageNumber: number;
+  onTriggerCoverUpload?: () => void;
+}) {
   const {
     metadata,
     cover_summary,
@@ -236,6 +249,611 @@ export function EducatorGuideTab({
 
   const primaryTopic = metadata.topics[0]?.topic_name ?? 'Pemikiran Komputasional';
   const primaryHex = metadata.theme_styling.primary_topic_hex;
+
+  if (pageNumber === 1) {
+    return (
+      <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+        {/* 1. Top Bar Multi-Warna (36px) */}
+        <SfiTopSegmentedBar pkg={pkg} />
+
+        {/* 2. Baris Metadata Biru (#0071C5) + Blok Panduan Pendidik (#004A86) */}
+        <div className="flex flex-row w-full text-white shrink-0">
+          <div
+            className="flex-1 px-8 py-3.5 flex items-center justify-between gap-4"
+            style={{ backgroundColor: '#0071C5' }}
+          >
+            {/* Kiri: Ikon + Mata Pelajaran */}
+            <div className="flex items-center gap-3 min-w-0">
+              <SfiSubjectIcon subjectArea={metadata.subject_area} className="w-7 h-7 text-white shrink-0" />
+              <span className="text-[12pt] font-normal leading-tight truncate">
+                {metadata.specific_subjects.join(', ') || metadata.subject_area}
+              </span>
+            </div>
+
+            {/* Tengah: Ikon Jam + Total Durasi */}
+            <div className="flex items-center gap-2.5 shrink-0 pr-4">
+              <SfiStopwatchIcon className="w-6 h-6 text-white shrink-0" />
+              <span className="text-[12pt] font-normal tabular-nums whitespace-nowrap">
+                {metadata.total_duration_minutes} menit
+              </span>
+            </div>
+          </div>
+
+          {/* Kanan: Blok Kotak Biru Gelap (#004A86) bertuliskan "Panduan Pendidik" */}
+          <div
+            className="w-[196px] px-5 py-3.5 flex items-center justify-center text-center leading-tight shrink-0"
+            style={{ backgroundColor: '#004A86' }}
+          >
+            <span className="text-[13.5pt] font-light tracking-wide">
+              Panduan
+              <br />
+              Pendidik
+            </span>
+          </div>
+        </div>
+
+        {/* 3. Hero Banner + Kotak Judul Semi-Transparan rgba(255,255,255,0.88) border #00A3E0 3px */}
+        <div className="relative w-full h-[290px] overflow-hidden bg-slate-900 group shrink-0">
+          {media.coverImage ? (
+            <img
+              src={media.coverImage}
+              alt={metadata.title}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-center"
+            />
+          ) : (
+            <SfiDefaultCoverArt topicName={primaryTopic} primaryHex={primaryHex} />
+          )}
+
+          {/* Tombol Ganti Foto Sampul langsung di sudut kiri atas (non-print) */}
+          {onTriggerCoverUpload && (
+            <button
+              type="button"
+              onClick={onTriggerCoverUpload}
+              className="no-print absolute left-4 top-4 px-3 py-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900/90 text-white text-[11px] font-medium inline-flex items-center gap-1.5 backdrop-blur-xs opacity-90 group-hover:opacity-100 transition-opacity"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-[#00C7FD]" />
+              Ganti Foto Sampul
+            </button>
+          )}
+
+          {/* Kotak Judul Semi-Transparan di Sisi Kanan */}
+          <div
+            className="absolute right-8 top-1/2 -translate-y-1/2 w-[57%] px-7 py-6 backdrop-blur-[2px]"
+            style={{
+              backgroundColor: 'rgba(255, 255, 255, 0.88)',
+              border: '3px solid #00A3E0',
+            }}
+          >
+            <h1 className="text-[32pt] font-light leading-[1.12] tracking-tight text-[#0068B5] text-center">
+              {metadata.title}
+            </h1>
+          </div>
+        </div>
+
+        {/* 4. Baris Ringkasan: Ikon Kaca Pembesar Biru Besar di Kiri + Teks Ringkasan di Kanan, garis bawah #00A3E0 2px */}
+        <div
+          className="w-full px-10 py-4.5 flex items-center gap-5 shrink-0"
+          style={{
+            backgroundColor: '#F3F5F7',
+            borderBottom: '2px solid #00A3E0',
+          }}
+        >
+          <Search className="w-10 h-10 text-[#0068B5] shrink-0 stroke-[2]" />
+          <p className="text-[9.5pt] leading-[1.45] text-[#0068B5]">
+            <strong className="font-semibold">Ringkasan: </strong>
+            {cover_summary.summary}
+          </p>
+        </div>
+
+        {/* 5. Konten Bawah Grid 2 Kolom (28% Kiri / 72% Kanan) */}
+        <div className="flex-1 flex flex-row py-6 gap-7">
+          {/* Kolom Kiri (28%): Sub-header blok latar #00A3E0 teks putih "Key Concepts" & "Software" */}
+          <div className="w-[28%] shrink-0 space-y-6">
+            <div>
+              <div
+                className="pl-10 pr-4 py-1.5 text-white text-[10pt] font-semibold tracking-tight"
+                style={{ backgroundColor: '#00A3E0' }}
+              >
+                Key Concepts
+              </div>
+              <ul className="pl-10 pr-3 pt-3 space-y-1.5 text-[9pt] leading-[1.4] text-slate-700">
+                {cover_summary.key_concepts.map((concept, idx) => (
+                  <li key={idx} className="flex items-start gap-1.5">
+                    <span className="text-[#00A3E0] font-bold leading-[1.35]">•</span>
+                    <span>{concept}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div>
+              <div
+                className="pl-10 pr-4 py-1.5 text-white text-[10pt] font-semibold tracking-tight"
+                style={{ backgroundColor: '#00A3E0' }}
+              >
+                Software
+              </div>
+              <ul className="pl-10 pr-3 pt-3 space-y-1.5 text-[9pt] leading-[1.4] text-slate-700">
+                {cover_summary.software_and_tools.map((tool, idx) => (
+                  <li key={idx} className="flex items-start gap-1.5">
+                    <span className="text-[#00A3E0] font-bold leading-[1.35]">•</span>
+                    <span>{tool}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {/* Kolom Kanan (72%): Tujuan Instruksional, Hasil Pembelajaran, Aplikasi Dunia Nyata (16pt Light #0068B5) */}
+          <div className="w-[72%] pr-10 space-y-5">
+            <section>
+              <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
+                Tujuan Instruksional
+              </h2>
+              <p className="text-[9.5pt] leading-[1.45] text-slate-700 mb-1.5">
+                Peserta didik akan dapat:
+              </p>
+              <ol className="space-y-1 text-[9.5pt] leading-[1.45] text-slate-700 list-decimal pl-5">
+                {cover_summary.learning_objectives.map((obj, idx) => (
+                  <li key={idx}>{obj}</li>
+                ))}
+              </ol>
+            </section>
+
+            <section>
+              <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
+                Hasil Pembelajaran
+              </h2>
+              <ul className="space-y-1 text-[9.5pt] leading-[1.45] text-slate-700 list-disc pl-5">
+                {cover_summary.learning_outcomes.map((out, idx) => (
+                  <li key={idx}>{out}</li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
+                Aplikasi Dunia Nyata
+              </h2>
+              <p className="text-[9.5pt] leading-[1.45] text-slate-700">
+                {cover_summary.real_world_applications}
+              </p>
+            </section>
+          </div>
+        </div>
+
+        <SfiCoverFooter pageNumber={1} />
+      </article>
+    );
+  }
+
+  if (pageNumber === 2) {
+    return (
+      <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+        <SfiContentPageHeader pkg={pkg} chapterTitle="1. Ringkasan Pelajaran" />
+
+        <div className="px-10 py-7 flex-1">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="w-[22%] bg-white border-b-2 border-[#00A3E0]" />
+                <th className="w-[53%] bg-[#0068B5] text-white text-left px-4 py-2.5 sfi-table-header">
+                  Aktivitas
+                </th>
+                <th className="w-[25%] bg-[#0068B5] text-white text-left px-4 py-2.5 sfi-table-header">
+                  Keterampilan Inovasi
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {section_1_overview.map((item, idx) => (
+                <tr key={`${item.phase}-${idx}`} className="border-b border-[#00A3E0]">
+                  <td className="py-4 pr-4 align-top sfi-table-cell text-slate-800">
+                    <div className="font-semibold text-slate-900">
+                      {formatSfiPhaseLabel(item.phase)}
+                    </div>
+                    <div className="font-semibold text-slate-700 tabular-nums">
+                      ({item.duration_minutes} menit)
+                    </div>
+                    <div className="text-[#0068B5] font-medium mt-0.5 tabular-nums">
+                      {item.slide_range}
+                    </div>
+                  </td>
+                  <td className="py-4 px-4 align-top sfi-table-cell text-slate-700 space-y-2">
+                    {item.activity_highlights.map((act, aIdx) => (
+                      <p key={aIdx}>{act}</p>
+                    ))}
+                  </td>
+                  <td className="py-4 px-4 align-top sfi-table-cell text-slate-700">
+                    <ul className="space-y-1">
+                      {item.innovation_skills.map((skill, sIdx) => (
+                        <li key={sIdx}>{skill}</li>
+                      ))}
+                    </ul>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <SfiContentPageFooter
+          pageNumber={2}
+          coverImage={media.coverImage}
+          primaryTopic={primaryTopic}
+          primaryHex={primaryHex}
+        />
+      </article>
+    );
+  }
+
+  if (pageNumber === 3) {
+    return (
+      <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+        <SfiContentPageHeader pkg={pkg} chapterTitle="2. Persiapan Sesi" />
+
+        <div className="px-10 py-7 flex-1 space-y-6">
+          <section className="sfi-avoid-break">
+            <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-3">
+              Logistik
+            </h3>
+            <ul className="space-y-2 sfi-table-cell text-slate-700 list-disc pl-5">
+              {section_2_preparation.logistics_items.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="sfi-avoid-break">
+            <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-3">
+              Instalasi
+            </h3>
+            <ol className="space-y-2 sfi-table-cell text-slate-700 list-decimal pl-5">
+              {section_2_preparation.installation_steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+          </section>
+
+          {section_2_preparation.additional_notes && (
+            <section className="sfi-avoid-break border border-[#00A3E0]/50 bg-[#F4F8FB] p-4">
+              <h3 className="sfi-table-header text-[#0068B5] mb-1.5">
+                Catatan Tambahan &amp; Diferensiasi Pendidik
+              </h3>
+              <p className="sfi-table-cell text-slate-700">
+                {section_2_preparation.additional_notes}
+              </p>
+            </section>
+          )}
+        </div>
+
+        <SfiContentPageFooter
+          pageNumber={3}
+          coverImage={media.coverImage}
+          primaryTopic={primaryTopic}
+          primaryHex={primaryHex}
+        />
+      </article>
+    );
+  }
+
+  if (pageNumber === 4) {
+    return (
+      <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+        <SfiContentPageHeader pkg={pkg} chapterTitle="3. Panduan Kegiatan" />
+
+        <div className="px-10 py-6 flex-1 space-y-5">
+          {/* Ringkasan 3 Fase */}
+          <div className="grid grid-cols-3 gap-4 sfi-avoid-break">
+            <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
+              <div className="sfi-table-header text-[#0068B5] mb-1">Pendahuluan</div>
+              <p className="sfi-table-cell text-slate-700">
+                {section_3_activity_guide.introduction_summary}
+              </p>
+            </div>
+            <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
+              <div className="sfi-table-header text-[#0068B5] mb-1">Pengembangan</div>
+              <p className="sfi-table-cell text-slate-700">
+                {section_3_activity_guide.development_summary}
+              </p>
+            </div>
+            <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
+              <div className="sfi-table-header text-[#0068B5] mb-1">Kesimpulan</div>
+              <p className="sfi-table-cell text-slate-700">
+                {section_3_activity_guide.conclusion_summary}
+              </p>
+            </div>
+          </div>
+
+          {section_3_activity_guide.has_branching_options && (
+            <div className="grid grid-cols-2 gap-4 sfi-avoid-break">
+              <div className="border border-slate-300 px-3.5 py-2.5 bg-white">
+                <div className="text-[8pt] font-semibold tracking-wide text-slate-500 uppercase">
+                  Jalur Cabang 1
+                </div>
+                <div className="sfi-table-cell font-semibold text-slate-900 mt-0.5">
+                  {section_3_activity_guide.option_1_label || 'Opsi 1 (Non-Tech / Unplugged)'}
+                </div>
+              </div>
+              <div className="border border-[#00A3E0] px-3.5 py-2.5 bg-white">
+                <div className="text-[8pt] font-semibold tracking-wide text-[#0068B5] uppercase">
+                  Jalur Cabang 2
+                </div>
+                <div className="sfi-table-cell font-semibold text-slate-900 mt-0.5">
+                  {section_3_activity_guide.option_2_label || 'Opsi 2 (Tech / Praktik Digital)'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tabel Panduan Kegiatan Tersinkron dari Teacher Deck */}
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="w-[14%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Slide
+                </th>
+                <th className="w-[32%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Judul &amp; Konten Layar
+                </th>
+                <th className="w-[54%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Panduan Fasilitasi &amp; Callout Intel SFI
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {teacher_deck_slides.map((slide) => (
+                <tr key={slide.slide_number} className="border-b border-[#00A3E0]">
+                  <td className="px-3 py-3 align-top sfi-table-cell">
+                    <div className="font-bold text-[#0068B5] tabular-nums">
+                      Slide {slide.slide_number}
+                    </div>
+                    <div className="text-[8.5pt] text-slate-600 mt-0.5">
+                      {formatSfiPhaseLabel(slide.phase)}
+                    </div>
+                    {slide.branch_track !== 'ALL' && (
+                      <div className="text-[8pt] font-semibold text-slate-700 mt-1">
+                        {slide.branch_track === 'OPTION_1_NON_TECH'
+                          ? 'Opsi 1 (Non-Tech)'
+                          : 'Opsi 2 (Tech)'}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 align-top sfi-table-cell text-slate-700">
+                    <div className="font-semibold text-slate-900 mb-1">{slide.slide_title}</div>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {slide.bullet_points.map((b, idx) => (
+                        <li key={idx}>{b}</li>
+                      ))}
+                    </ul>
+                    {slide.on_screen_question && (
+                      <div className="mt-1.5 text-[#0068B5] italic">
+                        “{slide.on_screen_question}”
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 align-top sfi-table-cell text-slate-700 space-y-2.5">
+                    <ul className="list-disc pl-4 space-y-1">
+                      {slide.educator_script_actions.map((act, idx) => (
+                        <li key={idx}>{act}</li>
+                      ))}
+                    </ul>
+                    {slide.guiding_questions && slide.guiding_questions.length > 0 && (
+                      <div className="pt-1.5 border-t border-slate-200 text-[9pt]">
+                        <span className="font-semibold text-[#0068B5]">Pertanyaan Pemantik: </span>
+                        {slide.guiding_questions.join(' · ')}
+                      </div>
+                    )}
+
+                    {/* Kotak Callout Bergaris Tipis dengan Ikon Garis Kepala Sirkuit Intel SFI */}
+                    {slide.sfi_callout_type && slide.sfi_callout_type !== 'NONE' && (
+                      <div className="flex items-start gap-3 border border-[#00A3E0] bg-white px-3 py-2.5 mt-2">
+                        <SfiCircuitHeadIcon
+                          variant={slide.sfi_callout_type}
+                          className="w-10 h-10 shrink-0 mt-0.5"
+                        />
+                        <div className="min-w-0 text-[8.5pt] leading-[1.4] text-slate-700">
+                          <div className="font-semibold text-[#0068B5]">
+                            {formatSfiCalloutLabel(
+                              slide.sfi_callout_type,
+                              slide.sfi_callout_title,
+                              metadata.topics
+                            )}
+                          </div>
+                          <p className="mt-0.5">{slide.sfi_callout_text}</p>
+                        </div>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <SfiContentPageFooter
+          pageNumber={4}
+          coverImage={media.coverImage}
+          primaryTopic={primaryTopic}
+          primaryHex={primaryHex}
+        />
+      </article>
+    );
+  }
+
+  if (pageNumber === 5) {
+    return (
+      <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+        <SfiContentPageHeader pkg={pkg} chapterTitle="4. Tips Pemecahan Masalah" />
+
+        <div className="px-10 py-7 flex-1">
+          <h3 className="text-[12pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-4">
+            Kesalahan &amp; Masalah Umum
+          </h3>
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="w-[7%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  No.
+                </th>
+                <th className="w-[29%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Masalah
+                </th>
+                <th className="w-[28%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Kemungkinan Penyebab
+                </th>
+                <th className="w-[36%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
+                  Solusi Operasional
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {section_4_troubleshooting.map((item) => (
+                <tr key={item.item_number} className="border-b border-[#00A3E0]">
+                  <td className="px-3 py-3.5 align-top sfi-table-cell font-mono tabular-nums font-semibold text-[#0068B5]">
+                    {item.item_number}
+                  </td>
+                  <td className="px-3 py-3.5 align-top sfi-table-cell font-medium text-slate-900">
+                    {item.problem}
+                  </td>
+                  <td className="px-3 py-3.5 align-top sfi-table-cell text-slate-700">
+                    {item.possible_cause}
+                  </td>
+                  <td className="px-3 py-3.5 align-top sfi-table-cell text-slate-700">
+                    {item.resolution}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <SfiContentPageFooter
+          pageNumber={5}
+          coverImage={media.coverImage}
+          primaryTopic={primaryTopic}
+          primaryHex={primaryHex}
+        />
+      </article>
+    );
+  }
+
+  return (
+    <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+      <SfiContentPageHeader pkg={pkg} chapterTitle="5. Rubrik Penilaian" />
+
+      <div className="px-10 py-7 flex-1 flex flex-col justify-between gap-6">
+        {/* Tabel Rubrik 5 Kolom dengan Gradasi Biru Bertingkat */}
+        <table className="w-full border-collapse">
+          <thead>
+            <tr>
+              <th
+                className="w-[16%] text-white text-center px-2.5 py-2.5 sfi-table-header"
+                style={{ backgroundColor: '#00A3E0' }}
+              >
+                Fokus
+              </th>
+              <th
+                className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
+                style={{ backgroundColor: '#0077C8' }}
+              >
+                Hasil Pembelajaran
+              </th>
+              <th
+                className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
+                style={{ backgroundColor: '#005A9E' }}
+              >
+                Mendekati Harapan
+              </th>
+              <th
+                className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
+                style={{ backgroundColor: '#00427A' }}
+              >
+                Memenuhi Ekspektasi
+              </th>
+              <th
+                className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
+                style={{ backgroundColor: '#002B54' }}
+              >
+                Melebihi Ekspektasi
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {section_5_assessment_rubric.map((row, idx) => (
+              <tr key={idx} className="border-b border-[#00A3E0]">
+                {/* Kolom 1: Fokus + Ikon SVG Keterampilan di bawah judul */}
+                <td className="px-2.5 py-4 align-top text-center border-r border-slate-200 bg-[#F8FBFD]">
+                  <div className="text-[9pt] font-semibold text-[#0068B5] leading-snug">
+                    {row.skill_focus}
+                  </div>
+                  <div className="mt-2.5 flex justify-center">
+                    <SfiRubricSkillIcon skillFocus={row.skill_focus} className="w-10 h-10" />
+                  </div>
+                </td>
+                {/* Kolom 2: Hasil Pembelajaran */}
+                <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-800 border-r border-slate-200">
+                  {row.learning_outcome}
+                </td>
+                {/* Kolom 3: Mendekati Harapan */}
+                <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700 border-r border-slate-200">
+                  {row.approaching_expectations}
+                </td>
+                {/* Kolom 4: Memenuhi Ekspektasi */}
+                <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700 border-r border-slate-200">
+                  {row.meets_expectations}
+                </td>
+                {/* Kolom 5: Melebihi Ekspektasi */}
+                <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700">
+                  {row.exceeds_expectations}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* Kotak Disclaimer Resmi Intel (Abu-Abu) & Badge "Intel® Skills for Innovation" */}
+        <div className="sfi-avoid-break bg-[#EDEDED] border border-slate-300 p-4 flex items-center justify-between gap-4">
+          <div className="text-[7.5pt] leading-[1.4] text-slate-600 space-y-1">
+            <p className="font-semibold text-slate-700">
+              Pemberitahuan &amp; Penafian Resmi Program Intel® Skills for Innovation (SFI)
+            </p>
+            <p>
+              Teknologi dan perangkat lunak Intel mungkin memerlukan perangkat keras, perangkat lunak, atau aktivasi layanan yang sesuai. Tidak ada produk atau komponen yang sepenuhnya aman. Biaya dan hasil pembelajaran dapat bervariasi sesuai konteks kelas dan kesiapan fasilitas sekolah.
+            </p>
+            <p>
+              © Intel Corporation. Intel, logo Intel, Intel® Skills for Innovation, dan merek Intel lainnya adalah merek dagang Intel Corporation atau anak perusahaannya. Nama dan merek lain mungkin diklaim sebagai milik pihak lain.
+            </p>
+          </div>
+          <IntelSfiProgramBadge />
+        </div>
+      </div>
+
+      <SfiContentPageFooter
+        pageNumber={6}
+        coverImage={media.coverImage}
+        primaryTopic={primaryTopic}
+        primaryHex={primaryHex}
+      />
+    </article>
+  );
+}
+
+export function EducatorGuideTab({
+  pkg,
+  media,
+  onUpdateCoverImage,
+  onRegenerateStage1,
+  isRegenerating,
+  onPrintA4,
+  onExportGoogleDocs,
+}: EducatorGuideTabProps) {
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const [showRegenBox, setShowRegenBox] = useState(false);
+  const [regenPrompt, setRegenPrompt] = useState('');
+
+  const { metadata, teacher_deck_slides } = pkg;
 
   const handleCoverUpload = (file: File | undefined) => {
     if (!file) return;
@@ -360,576 +978,17 @@ export function EducatorGuideTab({
 
       {/* Printable A4 Pages Container */}
       <div className="sfi-print-wrapper flex flex-col items-center gap-8 pb-10">
-        {/* ================= HALAMAN 1: SAMPUL RESMI INTEL SFI ================= */}
-        <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          {/* 1. Top Bar Multi-Warna (36px) */}
-          <SfiTopSegmentedBar pkg={pkg} />
-
-          {/* 2. Baris Metadata Biru (#0071C5) + Blok Panduan Pendidik (#004A86) */}
-          <div className="flex flex-row w-full text-white shrink-0">
-            <div
-              className="flex-1 px-8 py-3.5 flex items-center justify-between gap-4"
-              style={{ backgroundColor: '#0071C5' }}
-            >
-              {/* Kiri: Ikon + Mata Pelajaran */}
-              <div className="flex items-center gap-3 min-w-0">
-                <SfiSubjectIcon subjectArea={metadata.subject_area} className="w-7 h-7 text-white shrink-0" />
-                <span className="text-[12pt] font-normal leading-tight truncate">
-                  {metadata.specific_subjects.join(', ') || metadata.subject_area}
-                </span>
-              </div>
-
-              {/* Tengah: Ikon Jam + Total Durasi */}
-              <div className="flex items-center gap-2.5 shrink-0 pr-4">
-                <SfiStopwatchIcon className="w-6 h-6 text-white shrink-0" />
-                <span className="text-[12pt] font-normal tabular-nums whitespace-nowrap">
-                  {metadata.total_duration_minutes} menit
-                </span>
-              </div>
-            </div>
-
-            {/* Kanan: Blok Kotak Biru Gelap (#004A86) bertuliskan "Panduan Pendidik" */}
-            <div
-              className="w-[196px] px-5 py-3.5 flex items-center justify-center text-center leading-tight shrink-0"
-              style={{ backgroundColor: '#004A86' }}
-            >
-              <span className="text-[13.5pt] font-light tracking-wide">
-                Panduan
-                <br />
-                Pendidik
-              </span>
-            </div>
-          </div>
-
-          {/* 3. Hero Banner + Kotak Judul Semi-Transparan rgba(255,255,255,0.88) border #00A3E0 3px */}
-          <div className="relative w-full h-[290px] overflow-hidden bg-slate-900 group shrink-0">
-            {media.coverImage ? (
-              <img
-                src={media.coverImage}
-                alt={metadata.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center"
-              />
-            ) : (
-              <SfiDefaultCoverArt topicName={primaryTopic} primaryHex={primaryHex} />
-            )}
-
-            {/* Tombol Ganti Foto Sampul langsung di sudut kiri atas (non-print) */}
-            <button
-              type="button"
-              onClick={() => coverInputRef.current?.click()}
-              className="no-print absolute left-4 top-4 px-3 py-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900/90 text-white text-[11px] font-medium inline-flex items-center gap-1.5 backdrop-blur-xs opacity-90 group-hover:opacity-100 transition-opacity"
-            >
-              <ImagePlus className="w-3.5 h-3.5 text-[#00C7FD]" />
-              Ganti Foto Sampul
-            </button>
-
-            {/* Kotak Judul Semi-Transparan di Sisi Kanan */}
-            <div
-              className="absolute right-8 top-1/2 -translate-y-1/2 w-[57%] px-7 py-6 backdrop-blur-[2px]"
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.88)',
-                border: '3px solid #00A3E0',
-              }}
-            >
-              <h1 className="text-[32pt] font-light leading-[1.12] tracking-tight text-[#0068B5] text-center">
-                {metadata.title}
-              </h1>
-            </div>
-          </div>
-
-          {/* 4. Baris Ringkasan: Ikon Kaca Pembesar Biru Besar di Kiri + Teks Ringkasan di Kanan, garis bawah #00A3E0 2px */}
-          <div
-            className="w-full px-10 py-4.5 flex items-center gap-5 shrink-0"
-            style={{
-              backgroundColor: '#F3F5F7',
-              borderBottom: '2px solid #00A3E0',
-            }}
-          >
-            <Search className="w-10 h-10 text-[#0068B5] shrink-0 stroke-[2]" />
-            <p className="text-[9.5pt] leading-[1.45] text-[#0068B5]">
-              <strong className="font-semibold">Ringkasan: </strong>
-              {cover_summary.summary}
-            </p>
-          </div>
-
-          {/* 5. Konten Bawah Grid 2 Kolom (28% Kiri / 72% Kanan) */}
-          <div className="flex-1 flex flex-row py-6 gap-7">
-            {/* Kolom Kiri (28%): Sub-header blok latar #00A3E0 teks putih "Key Concepts" & "Software" */}
-            <div className="w-[28%] shrink-0 space-y-6">
-              <div>
-                <div
-                  className="pl-10 pr-4 py-1.5 text-white text-[10pt] font-semibold tracking-tight"
-                  style={{ backgroundColor: '#00A3E0' }}
-                >
-                  Key Concepts
-                </div>
-                <ul className="pl-10 pr-3 pt-3 space-y-1.5 text-[9pt] leading-[1.4] text-slate-700">
-                  {cover_summary.key_concepts.map((concept, idx) => (
-                    <li key={idx} className="flex items-start gap-1.5">
-                      <span className="text-[#00A3E0] font-bold leading-[1.35]">•</span>
-                      <span>{concept}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div>
-                <div
-                  className="pl-10 pr-4 py-1.5 text-white text-[10pt] font-semibold tracking-tight"
-                  style={{ backgroundColor: '#00A3E0' }}
-                >
-                  Software
-                </div>
-                <ul className="pl-10 pr-3 pt-3 space-y-1.5 text-[9pt] leading-[1.4] text-slate-700">
-                  {cover_summary.software_and_tools.map((tool, idx) => (
-                    <li key={idx} className="flex items-start gap-1.5">
-                      <span className="text-[#00A3E0] font-bold leading-[1.35]">•</span>
-                      <span>{tool}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            {/* Kolom Kanan (72%): Tujuan Instruksional, Hasil Pembelajaran, Aplikasi Dunia Nyata (16pt Light #0068B5) */}
-            <div className="w-[72%] pr-10 space-y-5">
-              <section>
-                <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
-                  Tujuan Instruksional
-                </h2>
-                <p className="text-[9.5pt] leading-[1.45] text-slate-700 mb-1.5">
-                  Peserta didik akan dapat:
-                </p>
-                <ol className="space-y-1 text-[9.5pt] leading-[1.45] text-slate-700 list-decimal pl-5">
-                  {cover_summary.learning_objectives.map((obj, idx) => (
-                    <li key={idx}>{obj}</li>
-                  ))}
-                </ol>
-              </section>
-
-              <section>
-                <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
-                  Hasil Pembelajaran
-                </h2>
-                <ul className="space-y-1 text-[9.5pt] leading-[1.45] text-slate-700 list-disc pl-5">
-                  {cover_summary.learning_outcomes.map((out, idx) => (
-                    <li key={idx}>{out}</li>
-                  ))}
-                </ul>
-              </section>
-
-              <section>
-                <h2 className="text-[16pt] font-light leading-snug text-[#0068B5] mb-1.5">
-                  Aplikasi Dunia Nyata
-                </h2>
-                <p className="text-[9.5pt] leading-[1.45] text-slate-700">
-                  {cover_summary.real_world_applications}
-                </p>
-              </section>
-            </div>
-          </div>
-
-          <SfiCoverFooter pageNumber={1} />
-        </article>
-
-        {/* ================= HALAMAN 2: 1. RINGKASAN PELAJARAN ================= */}
-        <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          <SfiContentPageHeader pkg={pkg} chapterTitle="1. Ringkasan Pelajaran" />
-
-          <div className="px-10 py-7 flex-1">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className="w-[22%] bg-white border-b-2 border-[#00A3E0]" />
-                  <th className="w-[53%] bg-[#0068B5] text-white text-left px-4 py-2.5 sfi-table-header">
-                    Aktivitas
-                  </th>
-                  <th className="w-[25%] bg-[#0068B5] text-white text-left px-4 py-2.5 sfi-table-header">
-                    Keterampilan Inovasi
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {section_1_overview.map((item, idx) => (
-                  <tr key={`${item.phase}-${idx}`} className="border-b border-[#00A3E0]">
-                    <td className="py-4 pr-4 align-top sfi-table-cell text-slate-800">
-                      <div className="font-semibold text-slate-900">
-                        {formatSfiPhaseLabel(item.phase)}
-                      </div>
-                      <div className="font-semibold text-slate-700 tabular-nums">
-                        ({item.duration_minutes} menit)
-                      </div>
-                      <div className="text-[#0068B5] font-medium mt-0.5 tabular-nums">
-                        {item.slide_range}
-                      </div>
-                    </td>
-                    <td className="py-4 px-4 align-top sfi-table-cell text-slate-700 space-y-2">
-                      {item.activity_highlights.map((act, aIdx) => (
-                        <p key={aIdx}>{act}</p>
-                      ))}
-                    </td>
-                    <td className="py-4 px-4 align-top sfi-table-cell text-slate-700">
-                      <ul className="space-y-1">
-                        {item.innovation_skills.map((skill, sIdx) => (
-                          <li key={sIdx}>{skill}</li>
-                        ))}
-                      </ul>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <SfiContentPageFooter
-            pageNumber={2}
-            coverImage={media.coverImage}
-            primaryTopic={primaryTopic}
-            primaryHex={primaryHex}
+        {EDUCATOR_GUIDE_PAGES.map((p) => (
+          <EducatorGuidePage
+            key={p.pageNumber}
+            pkg={pkg}
+            media={media}
+            pageNumber={p.pageNumber}
+            onTriggerCoverUpload={
+              p.pageNumber === 1 ? () => coverInputRef.current?.click() : undefined
+            }
           />
-        </article>
-
-        {/* ================= HALAMAN 3: 2. PERSIAPAN SESI ================= */}
-        <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          <SfiContentPageHeader pkg={pkg} chapterTitle="2. Persiapan Sesi" />
-
-          <div className="px-10 py-7 flex-1 space-y-6">
-            <section className="sfi-avoid-break">
-              <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-3">
-                Logistik
-              </h3>
-              <ul className="space-y-2 sfi-table-cell text-slate-700 list-disc pl-5">
-                {section_2_preparation.logistics_items.map((item, idx) => (
-                  <li key={idx}>{item}</li>
-                ))}
-              </ul>
-            </section>
-
-            <section className="sfi-avoid-break">
-              <h3 className="text-[11pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-3">
-                Instalasi
-              </h3>
-              <ol className="space-y-2 sfi-table-cell text-slate-700 list-decimal pl-5">
-                {section_2_preparation.installation_steps.map((step, idx) => (
-                  <li key={idx}>{step}</li>
-                ))}
-              </ol>
-            </section>
-
-            {section_2_preparation.additional_notes && (
-              <section className="sfi-avoid-break border border-[#00A3E0]/50 bg-[#F4F8FB] p-4">
-                <h3 className="sfi-table-header text-[#0068B5] mb-1.5">
-                  Catatan Tambahan &amp; Diferensiasi Pendidik
-                </h3>
-                <p className="sfi-table-cell text-slate-700">
-                  {section_2_preparation.additional_notes}
-                </p>
-              </section>
-            )}
-          </div>
-
-          <SfiContentPageFooter
-            pageNumber={3}
-            coverImage={media.coverImage}
-            primaryTopic={primaryTopic}
-            primaryHex={primaryHex}
-          />
-        </article>
-
-        {/* ================= HALAMAN 4: 3. PANDUAN KEGIATAN ================= */}
-        <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          <SfiContentPageHeader pkg={pkg} chapterTitle="3. Panduan Kegiatan" />
-
-          <div className="px-10 py-6 flex-1 space-y-5">
-            {/* Ringkasan 3 Fase */}
-            <div className="grid grid-cols-3 gap-4 sfi-avoid-break">
-              <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
-                <div className="sfi-table-header text-[#0068B5] mb-1">Pendahuluan</div>
-                <p className="sfi-table-cell text-slate-700">
-                  {section_3_activity_guide.introduction_summary}
-                </p>
-              </div>
-              <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
-                <div className="sfi-table-header text-[#0068B5] mb-1">Pengembangan</div>
-                <p className="sfi-table-cell text-slate-700">
-                  {section_3_activity_guide.development_summary}
-                </p>
-              </div>
-              <div className="border border-slate-200 p-3 bg-[#F7F9FB]">
-                <div className="sfi-table-header text-[#0068B5] mb-1">Kesimpulan</div>
-                <p className="sfi-table-cell text-slate-700">
-                  {section_3_activity_guide.conclusion_summary}
-                </p>
-              </div>
-            </div>
-
-            {section_3_activity_guide.has_branching_options && (
-              <div className="grid grid-cols-2 gap-4 sfi-avoid-break">
-                <div className="border border-slate-300 px-3.5 py-2.5 bg-white">
-                  <div className="text-[8pt] font-semibold tracking-wide text-slate-500 uppercase">
-                    Jalur Cabang 1
-                  </div>
-                  <div className="sfi-table-cell font-semibold text-slate-900 mt-0.5">
-                    {section_3_activity_guide.option_1_label || 'Opsi 1 (Non-Tech / Unplugged)'}
-                  </div>
-                </div>
-                <div className="border border-[#00A3E0] px-3.5 py-2.5 bg-white">
-                  <div className="text-[8pt] font-semibold tracking-wide text-[#0068B5] uppercase">
-                    Jalur Cabang 2
-                  </div>
-                  <div className="sfi-table-cell font-semibold text-slate-900 mt-0.5">
-                    {section_3_activity_guide.option_2_label || 'Opsi 2 (Tech / Praktik Digital)'}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Tabel Panduan Kegiatan Tersinkron dari Teacher Deck */}
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className="w-[14%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Slide
-                  </th>
-                  <th className="w-[32%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Judul &amp; Konten Layar
-                  </th>
-                  <th className="w-[54%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Panduan Fasilitasi &amp; Callout Intel SFI
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {teacher_deck_slides.map((slide) => (
-                  <tr key={slide.slide_number} className="border-b border-[#00A3E0]">
-                    <td className="px-3 py-3 align-top sfi-table-cell">
-                      <div className="font-bold text-[#0068B5] tabular-nums">
-                        Slide {slide.slide_number}
-                      </div>
-                      <div className="text-[8.5pt] text-slate-600 mt-0.5">
-                        {formatSfiPhaseLabel(slide.phase)}
-                      </div>
-                      {slide.branch_track !== 'ALL' && (
-                        <div className="text-[8pt] font-semibold text-slate-700 mt-1">
-                          {slide.branch_track === 'OPTION_1_NON_TECH'
-                            ? 'Opsi 1 (Non-Tech)'
-                            : 'Opsi 2 (Tech)'}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 align-top sfi-table-cell text-slate-700">
-                      <div className="font-semibold text-slate-900 mb-1">{slide.slide_title}</div>
-                      <ul className="list-disc pl-4 space-y-0.5">
-                        {slide.bullet_points.map((b, idx) => (
-                          <li key={idx}>{b}</li>
-                        ))}
-                      </ul>
-                      {slide.on_screen_question && (
-                        <div className="mt-1.5 text-[#0068B5] italic">
-                          “{slide.on_screen_question}”
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 align-top sfi-table-cell text-slate-700 space-y-2.5">
-                      <ul className="list-disc pl-4 space-y-1">
-                        {slide.educator_script_actions.map((act, idx) => (
-                          <li key={idx}>{act}</li>
-                        ))}
-                      </ul>
-                      {slide.guiding_questions && slide.guiding_questions.length > 0 && (
-                        <div className="pt-1.5 border-t border-slate-200 text-[9pt]">
-                          <span className="font-semibold text-[#0068B5]">Pertanyaan Pemantik: </span>
-                          {slide.guiding_questions.join(' · ')}
-                        </div>
-                      )}
-
-                      {/* Kotak Callout Bergaris Tipis dengan Ikon Garis Kepala Sirkuit Intel SFI */}
-                      {slide.sfi_callout_type && slide.sfi_callout_type !== 'NONE' && (
-                        <div className="flex items-start gap-3 border border-[#00A3E0] bg-white px-3 py-2.5 mt-2">
-                          <SfiCircuitHeadIcon
-                            variant={slide.sfi_callout_type}
-                            className="w-10 h-10 shrink-0 mt-0.5"
-                          />
-                          <div className="min-w-0 text-[8.5pt] leading-[1.4] text-slate-700">
-                            <div className="font-semibold text-[#0068B5]">
-                              {formatSfiCalloutLabel(
-                                slide.sfi_callout_type,
-                                slide.sfi_callout_title,
-                                metadata.topics
-                              )}
-                            </div>
-                            <p className="mt-0.5">{slide.sfi_callout_text}</p>
-                          </div>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <SfiContentPageFooter
-            pageNumber={4}
-            coverImage={media.coverImage}
-            primaryTopic={primaryTopic}
-            primaryHex={primaryHex}
-          />
-        </article>
-
-        {/* ================= HALAMAN 5: 4. TIPS PEMECAHAN MASALAH ================= */}
-        <article className="sfi-a4-page shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          <SfiContentPageHeader pkg={pkg} chapterTitle="4. Tips Pemecahan Masalah" />
-
-          <div className="px-10 py-7 flex-1">
-            <h3 className="text-[12pt] font-semibold text-[#0068B5] pb-1.5 border-b border-[#00A3E0] mb-4">
-              Kesalahan &amp; Masalah Umum
-            </h3>
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className="w-[7%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    No.
-                  </th>
-                  <th className="w-[29%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Masalah
-                  </th>
-                  <th className="w-[28%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Kemungkinan Penyebab
-                  </th>
-                  <th className="w-[36%] bg-[#0068B5] text-white text-left px-3 py-2.5 sfi-table-header">
-                    Solusi Operasional
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {section_4_troubleshooting.map((item) => (
-                  <tr key={item.item_number} className="border-b border-[#00A3E0]">
-                    <td className="px-3 py-3.5 align-top sfi-table-cell font-mono tabular-nums font-semibold text-[#0068B5]">
-                      {item.item_number}
-                    </td>
-                    <td className="px-3 py-3.5 align-top sfi-table-cell font-medium text-slate-900">
-                      {item.problem}
-                    </td>
-                    <td className="px-3 py-3.5 align-top sfi-table-cell text-slate-700">
-                      {item.possible_cause}
-                    </td>
-                    <td className="px-3 py-3.5 align-top sfi-table-cell text-slate-700">
-                      {item.resolution}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <SfiContentPageFooter
-            pageNumber={5}
-            coverImage={media.coverImage}
-            primaryTopic={primaryTopic}
-            primaryHex={primaryHex}
-          />
-        </article>
-
-        {/* ================= HALAMAN 6: 5. RUBRIK PENILAIAN ================= */}
-        <article className="sfi-a4-page sfi-a4-flow-sheet shadow-sm border border-slate-200 flex flex-col overflow-hidden">
-          <SfiContentPageHeader pkg={pkg} chapterTitle="5. Rubrik Penilaian" />
-
-          <div className="px-10 py-7 flex-1 flex flex-col justify-between gap-6">
-            {/* Tabel Rubrik 5 Kolom dengan Gradasi Biru Bertingkat */}
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th
-                    className="w-[16%] text-white text-center px-2.5 py-2.5 sfi-table-header"
-                    style={{ backgroundColor: '#00A3E0' }}
-                  >
-                    Fokus
-                  </th>
-                  <th
-                    className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
-                    style={{ backgroundColor: '#0077C8' }}
-                  >
-                    Hasil Pembelajaran
-                  </th>
-                  <th
-                    className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
-                    style={{ backgroundColor: '#005A9E' }}
-                  >
-                    Mendekati Harapan
-                  </th>
-                  <th
-                    className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
-                    style={{ backgroundColor: '#00427A' }}
-                  >
-                    Memenuhi Ekspektasi
-                  </th>
-                  <th
-                    className="w-[21%] text-white text-left px-3 py-2.5 sfi-table-header"
-                    style={{ backgroundColor: '#002B54' }}
-                  >
-                    Melebihi Ekspektasi
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {section_5_assessment_rubric.map((row, idx) => (
-                  <tr key={idx} className="border-b border-[#00A3E0]">
-                    {/* Kolom 1: Fokus + Ikon SVG Keterampilan di bawah judul */}
-                    <td className="px-2.5 py-4 align-top text-center border-r border-slate-200 bg-[#F8FBFD]">
-                      <div className="text-[9pt] font-semibold text-[#0068B5] leading-snug">
-                        {row.skill_focus}
-                      </div>
-                      <div className="mt-2.5 flex justify-center">
-                        <SfiRubricSkillIcon skillFocus={row.skill_focus} className="w-10 h-10" />
-                      </div>
-                    </td>
-                    {/* Kolom 2: Hasil Pembelajaran */}
-                    <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-800 border-r border-slate-200">
-                      {row.learning_outcome}
-                    </td>
-                    {/* Kolom 3: Mendekati Harapan */}
-                    <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700 border-r border-slate-200">
-                      {row.approaching_expectations}
-                    </td>
-                    {/* Kolom 4: Memenuhi Ekspektasi */}
-                    <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700 border-r border-slate-200">
-                      {row.meets_expectations}
-                    </td>
-                    {/* Kolom 5: Melebihi Ekspektasi */}
-                    <td className="px-3 py-3.5 align-top text-[9pt] leading-[1.45] text-slate-700">
-                      {row.exceeds_expectations}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Kotak Disclaimer Resmi Intel (Abu-Abu) & Badge "Intel® Skills for Innovation" */}
-            <div className="sfi-avoid-break bg-[#EDEDED] border border-slate-300 p-4 flex items-center justify-between gap-4">
-              <div className="text-[7.5pt] leading-[1.4] text-slate-600 space-y-1">
-                <p className="font-semibold text-slate-700">
-                  Pemberitahuan &amp; Penafian Resmi Program Intel® Skills for Innovation (SFI)
-                </p>
-                <p>
-                  Teknologi dan perangkat lunak Intel mungkin memerlukan perangkat keras, perangkat lunak, atau aktivasi layanan yang sesuai. Tidak ada produk atau komponen yang sepenuhnya aman. Biaya dan hasil pembelajaran dapat bervariasi sesuai konteks kelas dan kesiapan fasilitas sekolah.
-                </p>
-                <p>
-                  © Intel Corporation. Intel, logo Intel, Intel® Skills for Innovation, dan merek Intel lainnya adalah merek dagang Intel Corporation atau anak perusahaannya. Nama dan merek lain mungkin diklaim sebagai milik pihak lain.
-                </p>
-              </div>
-              <IntelSfiProgramBadge />
-            </div>
-          </div>
-
-          <SfiContentPageFooter
-            pageNumber={6}
-            coverImage={media.coverImage}
-            primaryTopic={primaryTopic}
-            primaryHex={primaryHex}
-          />
-        </article>
+        ))}
       </div>
     </div>
   );

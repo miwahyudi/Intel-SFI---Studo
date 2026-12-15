@@ -39,12 +39,21 @@ const ALLOWED_MIMES = new Set([
   'application/octet-stream',
 ]);
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getRequestGeminiApiKey(req: express.Request): string {
+  const raw = req.headers['x-gemini-api-key'];
+  if (typeof raw === 'string') return raw.trim();
+  if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0].trim();
+  return '';
+}
+
+function getGeminiClient(overrideApiKey?: string): GoogleGenAI {
+  const envKey = (process.env.GEMINI_API_KEY || '').trim();
+  const validEnvKey = envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '';
+  const apiKey = (overrideApiKey || '').trim() || validEnvKey;
   if (!apiKey) {
     throw Object.assign(
-      new Error('GEMINI_API_KEY belum dikonfigurasi pada server. Periksa panel Settings > Secrets.'),
-      { status: 500 }
+      new Error('GEMINI_API_KEY belum terisi. Buka ikon Pengaturan (gerigi) untuk menempelkan Gemini API Key gratis Anda dari Google AI Studio.'),
+      { status: 401, code: 'MISSING_GEMINI_API_KEY' }
     );
   }
   return new GoogleGenAI({
@@ -176,10 +185,16 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   const rawMessage = errorObj?.message || 'Terjadi kesalahan saat memproses permintaan AI.';
   const upperMsg = rawMessage.toUpperCase();
 
+  if (status === 401 || (err as { code?: string })?.code === 'MISSING_GEMINI_API_KEY') {
+    return {
+      status: 401,
+      message: 'GEMINI_API_KEY belum terisi. Buka ikon Pengaturan (gerigi) untuk memasukkan Gemini API Key Anda dari Google AI Studio.',
+    };
+  }
   if (status === 403 || upperMsg.includes('PERMISSION_DENIED') || upperMsg.includes('API_KEY_INVALID')) {
     return {
       status: 403,
-      message: 'Akses Gemini API ditolak atau kunci API tidak valid. Silakan periksa Settings > Secrets.',
+      message: 'Akses Gemini API ditolak atau kunci API tidak valid. Periksa kembali Gemini API Key pada Pengaturan (ikon gerigi).',
     };
   }
   if (status === 503 || upperMsg.includes('503') || upperMsg.includes('UNAVAILABLE') || upperMsg.includes('OVERLOADED')) {
@@ -765,6 +780,16 @@ async function startServer() {
     });
   });
 
+  // Safe runtime status probe (never exposes actual keys)
+  app.get('/api/config/status', (_req, res) => {
+    const envKey = (process.env.GEMINI_API_KEY || '').trim();
+    const hasServerGeminiKey = Boolean(envKey && envKey !== 'MY_GEMINI_API_KEY');
+    return res.json({
+      ok: true,
+      hasServerGeminiKey,
+    });
+  });
+
   // Pre-Generation Audit & Intel SFI Category Recommendation Engine
   app.post('/api/audit-material', async (req, res) => {
     try {
@@ -808,7 +833,7 @@ INSTRUKSI PENILAIAN & REKAYASA BALIK WAJIB:
 MATERI MENTAH SUMBER:
 ${cleanRawText}`;
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(getRequestGeminiApiKey(req));
       const response = await generateContentWithRetry(ai, {
         promptText: prompt,
         systemInstruction: SYSTEM_INSTRUCTION_AGENT_REVERSE_ENGINEER,
@@ -948,7 +973,7 @@ ${existingStage1 ? `\nDRAF TAHAP 1 SEBELUMNYA (untuk diperbaiki sesuai instruksi
 MATERI MENTAH SUMBER & TAMBAHAN AUDIT SFI:
 ${cleanRawText}`;
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(getRequestGeminiApiKey(req));
       const response = await generateContentWithRetry(ai, {
         promptText: prompt,
         systemInstruction: SYSTEM_INSTRUCTION_BASE,
@@ -1030,7 +1055,7 @@ ${existingSlides ? `\nSLIDE SEBELUMNYA (untuk diperbaiki sesuai instruksi sambil
 KONTEKS MATERI SUMBER:
 ${cleanRawText.slice(0, 18000) || '(Gunakan hasil Tahap 1.)'}`;
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(getRequestGeminiApiKey(req));
       const response = await generateContentWithRetry(ai, {
         promptText: prompt,
         systemInstruction: SYSTEM_INSTRUCTION_BASE,
@@ -1115,7 +1140,7 @@ ${revisionInstruction ? `\nINSTRUKSI REVISI KHUSUS DARI PENDIDIK:\n${revisionIns
 MATERI MENTAH SUMBER:
 ${cleanRawText.slice(0, 15000) || '(Gunakan hasil Tahap 1–2.)'}`;
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(getRequestGeminiApiKey(req));
       const response = await generateContentWithRetry(ai, {
         promptText: prompt,
         systemInstruction: SYSTEM_INSTRUCTION_BASE,
