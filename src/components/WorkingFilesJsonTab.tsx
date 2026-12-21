@@ -187,10 +187,27 @@ export function WorkingFilesJsonTab({
             <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           )}
           <div>
-            <div className="text-sm font-semibold text-slate-900">
-              {isFullyValid
-                ? 'Validasi Penuh JSON Schema 2.0-SFI-COMPLETE & Sinkronisasi (100%)'
-                : 'Ditemukan Catatan Validasi Schema V2.0 / Sinkronisasi'}
+            <div className="text-sm font-semibold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>
+                {syncAudit.validationStatus === 'PARTIAL'
+                  ? 'Validasi Parsial — Beberapa Artefak Sekunder Belum Di-Generate (NOT_GENERATED)'
+                  : isFullyValid
+                  ? 'Validasi Penuh JSON Schema 2.0-SFI-COMPLETE & Sinkronisasi (100%)'
+                  : 'Ditemukan Catatan Validasi Schema V2.0 / Sinkronisasi'}
+              </span>
+              {syncAudit.validationStatus && (
+                <span
+                  className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                    syncAudit.validationStatus === 'VALID'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : syncAudit.validationStatus === 'PARTIAL'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {syncAudit.validationStatus}
+                </span>
+              )}
             </div>
             <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
               <span>Slide: {syncAudit.totalSlides}</span>
@@ -202,12 +219,43 @@ export function WorkingFilesJsonTab({
               <span>·</span>
               <span>Working Files: {files.length}</span>
             </div>
+            {syncAudit.partialNotice && (
+              <p className="text-xs text-amber-800 mt-1">{syncAudit.partialNotice}</p>
+            )}
+            {syncAudit.potentialMismatches && syncAudit.potentialMismatches.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5 text-xs text-amber-700 list-disc pl-4">
+                {syncAudit.potentialMismatches.map((msg, idx) => (
+                  <li key={idx}>{msg}</li>
+                ))}
+              </ul>
+            )}
             {!isFullyValid && (
-              <ul className="mt-2 space-y-0.5 text-xs text-amber-700 list-disc pl-4">
+              <ul className="mt-2 space-y-0.5 text-xs text-rose-700 list-disc pl-4">
                 {allSchemaIssues.map((msg, idx) => (
                   <li key={idx}>{msg}</li>
                 ))}
               </ul>
+            )}
+            {syncAudit.crossArtifactChecks && syncAudit.crossArtifactChecks.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {syncAudit.crossArtifactChecks.map((chk) => (
+                  <span
+                    key={chk.id}
+                    title={chk.detail}
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      chk.status === 'PASS'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : chk.status === 'WARN'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : chk.status === 'SKIPPED_NOT_GENERATED'
+                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }`}
+                  >
+                    {chk.label}: {chk.status}
+                  </span>
+                ))}
+              </div>
             )}
           </div>
         </div>

@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  getArtifactReadiness,
   getTopicMeta,
   parseSlideRangeBounds,
   type SfiModulePackageV2,
@@ -455,6 +456,7 @@ export function StudentWorksheetTab({
   const [showRegenBox, setShowRegenBox] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState('');
   const { student_worksheet } = pkg;
+  const isNotGenerated = getArtifactReadiness(pkg).studentWorksheet === 'NOT_GENERATED';
 
   const handleRunRegen = async () => {
     await onRegenerateStage3(regenPrompt.trim());
@@ -464,6 +466,27 @@ export function StudentWorksheetTab({
 
   return (
     <div className="space-y-6">
+      {isNotGenerated && (
+        <div className="no-print bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-bold text-amber-900">
+              Status: NOT_GENERATED — Student Worksheet (LKPD) Belum Di-Generate
+            </div>
+            <p className="text-xs text-amber-800">
+              LKPD di bawah ini masih kerangka minimal dan tidak akan diekspor ke ZIP atau Google Docs hingga Anda membuatnya.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isRegenerating}
+            onClick={() => void onRegenerateStage3('Bangun Student Worksheet adaptif dan Working Files selaras dengan Panduan Pendidik.')}
+            className="px-3.5 py-2 rounded-lg bg-[#0068B5] hover:bg-[#00518F] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            {isRegenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {isRegenerating ? 'Menyusun LKPD...' : 'Buat Student Worksheet & Working Files (1 Panggilan AI)'}
+          </button>
+        </div>
+      )}
       {/* Contextual Non-Print Toolbar */}
       <div className="no-print bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">

@@ -6,6 +6,7 @@ import multer from 'multer';
 import mammoth from 'mammoth';
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { finalizeAuditResultDeterministic } from './src/services/auditEngine';
 
 const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = 'gemini-2.5-flash';
@@ -375,6 +376,92 @@ const STAGE_1_SCHEMA: Schema = {
         },
       },
     },
+    source_extraction: {
+      type: Type.OBJECT,
+      description: 'Ekstraksi bukti eksplisit dari dokumen sumber beserta lokasi/provenance.',
+      properties: {
+        document_title: { type: Type.STRING },
+        subject: { type: Type.STRING },
+        grade_level: { type: Type.STRING },
+        learning_phase: { type: Type.STRING },
+        topic: { type: Type.STRING },
+        explicit_objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+        student_activities: { type: Type.ARRAY, items: { type: Type.STRING } },
+        instructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        tools_and_materials: { type: Type.ARRAY, items: { type: Type.STRING } },
+        expected_student_products: { type: Type.ARRAY, items: { type: Type.STRING } },
+        assessment_criteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+        estimated_duration_minutes: { type: Type.INTEGER },
+        evidence_locations: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              filename: { type: Type.STRING },
+              page: { type: Type.STRING },
+              section: { type: Type.STRING },
+              quote: { type: Type.STRING },
+            },
+          },
+        },
+      },
+    },
+    pedagogical_reconstruction: {
+      type: Type.ARRAY,
+      description: '20 elemen desain pembelajaran hasil rekonstruksi pedagogis dengan status transparansi sumber.',
+      items: {
+        type: Type.OBJECT,
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: {
+            type: Type.STRING,
+            enum: [
+              'learning_context',
+              'key_concepts',
+              'learning_objectives',
+              'learning_outcomes',
+              'real_world_application',
+              'prerequisite_knowledge',
+              'teacher_preparation',
+              'required_tools_and_materials',
+              'introduction_activities',
+              'development_activities',
+              'conclusion_activities',
+              'teacher_facilitation_instructions',
+              'student_activity_descriptions',
+              'guiding_questions',
+              'assessment_strategy',
+              'assessment_rubric',
+              'reflection_questions',
+              'social_emotional_learning_opportunities',
+              'relevant_intel_sfi_mindset',
+              'relevant_intel_sfi_skillset',
+            ],
+          },
+          element_label: { type: Type.STRING },
+          status: {
+            type: Type.STRING,
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: Type.STRING },
+          provenance: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                filename: { type: Type.STRING },
+                page: { type: Type.STRING },
+                section: { type: Type.STRING },
+                quote: { type: Type.STRING },
+              },
+            },
+          },
+          reconstructed_content: { type: Type.STRING },
+          missing_note: { type: Type.STRING },
+        },
+      },
+    },
   },
 };
 
@@ -422,6 +509,92 @@ const STAGE_2_SCHEMA: Schema = {
           sfi_callout_type: { type: Type.STRING, enum: ['NONE', 'Keterampilan', 'Mindset'] },
           sfi_callout_title: { type: Type.STRING },
           sfi_callout_text: { type: Type.STRING },
+        },
+      },
+    },
+    source_extraction: {
+      type: Type.OBJECT,
+      description: 'Ekstraksi bukti eksplisit dari dokumen sumber beserta lokasi/provenance.',
+      properties: {
+        document_title: { type: Type.STRING },
+        subject: { type: Type.STRING },
+        grade_level: { type: Type.STRING },
+        learning_phase: { type: Type.STRING },
+        topic: { type: Type.STRING },
+        explicit_objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+        student_activities: { type: Type.ARRAY, items: { type: Type.STRING } },
+        instructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        tools_and_materials: { type: Type.ARRAY, items: { type: Type.STRING } },
+        expected_student_products: { type: Type.ARRAY, items: { type: Type.STRING } },
+        assessment_criteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+        estimated_duration_minutes: { type: Type.INTEGER },
+        evidence_locations: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              filename: { type: Type.STRING },
+              page: { type: Type.STRING },
+              section: { type: Type.STRING },
+              quote: { type: Type.STRING },
+            },
+          },
+        },
+      },
+    },
+    pedagogical_reconstruction: {
+      type: Type.ARRAY,
+      description: '20 elemen desain pembelajaran hasil rekonstruksi pedagogis dengan status transparansi sumber.',
+      items: {
+        type: Type.OBJECT,
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: {
+            type: Type.STRING,
+            enum: [
+              'learning_context',
+              'key_concepts',
+              'learning_objectives',
+              'learning_outcomes',
+              'real_world_application',
+              'prerequisite_knowledge',
+              'teacher_preparation',
+              'required_tools_and_materials',
+              'introduction_activities',
+              'development_activities',
+              'conclusion_activities',
+              'teacher_facilitation_instructions',
+              'student_activity_descriptions',
+              'guiding_questions',
+              'assessment_strategy',
+              'assessment_rubric',
+              'reflection_questions',
+              'social_emotional_learning_opportunities',
+              'relevant_intel_sfi_mindset',
+              'relevant_intel_sfi_skillset',
+            ],
+          },
+          element_label: { type: Type.STRING },
+          status: {
+            type: Type.STRING,
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: Type.STRING },
+          provenance: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                filename: { type: Type.STRING },
+                page: { type: Type.STRING },
+                section: { type: Type.STRING },
+                quote: { type: Type.STRING },
+              },
+            },
+          },
+          reconstructed_content: { type: Type.STRING },
+          missing_note: { type: Type.STRING },
         },
       },
     },
@@ -517,6 +690,92 @@ const STAGE_3_SCHEMA: Schema = {
           },
           description: { type: Type.STRING },
           content: { type: Type.STRING },
+        },
+      },
+    },
+    source_extraction: {
+      type: Type.OBJECT,
+      description: 'Ekstraksi bukti eksplisit dari dokumen sumber beserta lokasi/provenance.',
+      properties: {
+        document_title: { type: Type.STRING },
+        subject: { type: Type.STRING },
+        grade_level: { type: Type.STRING },
+        learning_phase: { type: Type.STRING },
+        topic: { type: Type.STRING },
+        explicit_objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+        student_activities: { type: Type.ARRAY, items: { type: Type.STRING } },
+        instructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        tools_and_materials: { type: Type.ARRAY, items: { type: Type.STRING } },
+        expected_student_products: { type: Type.ARRAY, items: { type: Type.STRING } },
+        assessment_criteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+        estimated_duration_minutes: { type: Type.INTEGER },
+        evidence_locations: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              filename: { type: Type.STRING },
+              page: { type: Type.STRING },
+              section: { type: Type.STRING },
+              quote: { type: Type.STRING },
+            },
+          },
+        },
+      },
+    },
+    pedagogical_reconstruction: {
+      type: Type.ARRAY,
+      description: '20 elemen desain pembelajaran hasil rekonstruksi pedagogis dengan status transparansi sumber.',
+      items: {
+        type: Type.OBJECT,
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: {
+            type: Type.STRING,
+            enum: [
+              'learning_context',
+              'key_concepts',
+              'learning_objectives',
+              'learning_outcomes',
+              'real_world_application',
+              'prerequisite_knowledge',
+              'teacher_preparation',
+              'required_tools_and_materials',
+              'introduction_activities',
+              'development_activities',
+              'conclusion_activities',
+              'teacher_facilitation_instructions',
+              'student_activity_descriptions',
+              'guiding_questions',
+              'assessment_strategy',
+              'assessment_rubric',
+              'reflection_questions',
+              'social_emotional_learning_opportunities',
+              'relevant_intel_sfi_mindset',
+              'relevant_intel_sfi_skillset',
+            ],
+          },
+          element_label: { type: Type.STRING },
+          status: {
+            type: Type.STRING,
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: Type.STRING },
+          provenance: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                filename: { type: Type.STRING },
+                page: { type: Type.STRING },
+                section: { type: Type.STRING },
+                quote: { type: Type.STRING },
+              },
+            },
+          },
+          reconstructed_content: { type: Type.STRING },
+          missing_note: { type: Type.STRING },
         },
       },
     },
@@ -687,6 +946,92 @@ const DOCUMENT_AUDIT_SCHEMA: Schema = {
         },
       },
     },
+    source_extraction: {
+      type: Type.OBJECT,
+      description: 'Ekstraksi bukti eksplisit dari dokumen sumber beserta lokasi/provenance.',
+      properties: {
+        document_title: { type: Type.STRING },
+        subject: { type: Type.STRING },
+        grade_level: { type: Type.STRING },
+        learning_phase: { type: Type.STRING },
+        topic: { type: Type.STRING },
+        explicit_objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+        student_activities: { type: Type.ARRAY, items: { type: Type.STRING } },
+        instructions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        tools_and_materials: { type: Type.ARRAY, items: { type: Type.STRING } },
+        expected_student_products: { type: Type.ARRAY, items: { type: Type.STRING } },
+        assessment_criteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+        estimated_duration_minutes: { type: Type.INTEGER },
+        evidence_locations: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              filename: { type: Type.STRING },
+              page: { type: Type.STRING },
+              section: { type: Type.STRING },
+              quote: { type: Type.STRING },
+            },
+          },
+        },
+      },
+    },
+    pedagogical_reconstruction: {
+      type: Type.ARRAY,
+      description: '20 elemen desain pembelajaran hasil rekonstruksi pedagogis dengan status transparansi sumber.',
+      items: {
+        type: Type.OBJECT,
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: {
+            type: Type.STRING,
+            enum: [
+              'learning_context',
+              'key_concepts',
+              'learning_objectives',
+              'learning_outcomes',
+              'real_world_application',
+              'prerequisite_knowledge',
+              'teacher_preparation',
+              'required_tools_and_materials',
+              'introduction_activities',
+              'development_activities',
+              'conclusion_activities',
+              'teacher_facilitation_instructions',
+              'student_activity_descriptions',
+              'guiding_questions',
+              'assessment_strategy',
+              'assessment_rubric',
+              'reflection_questions',
+              'social_emotional_learning_opportunities',
+              'relevant_intel_sfi_mindset',
+              'relevant_intel_sfi_skillset',
+            ],
+          },
+          element_label: { type: Type.STRING },
+          status: {
+            type: Type.STRING,
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: Type.STRING },
+          provenance: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                filename: { type: Type.STRING },
+                page: { type: Type.STRING },
+                section: { type: Type.STRING },
+                quote: { type: Type.STRING },
+              },
+            },
+          },
+          reconstructed_content: { type: Type.STRING },
+          missing_note: { type: Type.STRING },
+        },
+      },
+    },
   },
 };
 
@@ -793,8 +1138,9 @@ async function startServer() {
   // Pre-Generation Audit & Intel SFI Category Recommendation Engine
   app.post('/api/audit-material', async (req, res) => {
     try {
-      const { rawText = '' } = req.body ?? {};
+      const { rawText = '', sourceFileName = '' } = req.body ?? {};
       const cleanRawText = String(rawText || '').trim().slice(0, MAX_SOURCE_TEXT_CHARS);
+      const cleanFileName = String(sourceFileName || '').trim().slice(0, 160);
 
       if (!cleanRawText) {
         return res.status(400).json({ error: 'Masukkan teks materi mentah atau unggah berkas sumber terlebih dahulu.' });
@@ -802,33 +1148,29 @@ async function startServer() {
 
       const prompt = `TUGAS AGENT AI CURRICULUM REVERSE-ENGINEER & AUDIT DOKUMEN (schema_step0_agent_audit.json).
 
-Analisislah materi mentah berikut secara menyeluruh dari sudut pandang aslinya (apakah ini RPP Guru, Worksheet Siswa / LKPD, Bahan Ajar / Artikel, atau Ide Mentah), lalu susun diagnosis rekonstruksi untuk membangun paket modul resmi Intel® Skills for Innovation (Panduan Pendidik A4, Teacher Deck 16:9, Student Worksheet Adaptif, Working Files).
+Analisislah materi mentah berikut secara menyeluruh dari sudut pandang aslinya (apakah ini RPP Guru, Worksheet Siswa / LKPD, Bahan Ajar / Artikel, atau Ide Mentah), lalu susun diagnosis rekonstruksi untuk membangun paket modul resmi Intel® Skills for Innovation (Panduan Pendidik A4 sebagai output utama).
+${cleanFileName ? `\nNAMA BERKAS SUMBER: ${cleanFileName}\n` : ''}
+ATURAN ANTI-FABRIKASI & TRANSPARANSI SUMBER:
+- Jangan mengarang referensi kurikulum (CP), tautan software, durasi, atau bukti yang tidak ada di sumber.
+- Jika sumber berupa presentasi ([Slide N]), bedakan materi/konsep, tujuan pembelajaran, aktivitas siswa, pertanyaan, dan instruksi; JANGAN menganggap semua isi slide sebagai aktivitas pembelajaran, dan simpan nomor slide di provenance.
+- Jika suatu informasi tidak tersedia pada LKPD/presentasi/sumber, tandai statusnya sebagai "PERLU_DILENGKAPI" dan jelaskan kekurangannya di missing_note.
+- Simpan lokasi/provenance bukti (filename, page/slide, section, quote singkat) bila tersedia.
 
 INSTRUKSI PENILAIAN & REKAYASA BALIK WAJIB:
 1. input_source_analysis:
    - detected_source_type: Klasifikasikan secara akurat ke salah satu dari "RANCANGAN_PEMBELAJARAN_GURU", "WORKSHEET_SISWA_LKPD", "BAHAN_AJAR_ARTIKEL", atau "IDE_ATAU_TOPIK_MENTAH".
    - confidence_level: "Tinggi", "Sedang", atau "Rendah".
-   - agent_strategy_summary: Jelaskan secara spesifik dan operasional bagaimana Agent AI merekonstruksi seluruh artefak target dari sumber ini (misal jika input LKPD siswa: jelaskan bagaimana tugas-tugas siswa di LKPD direkayasa balik menjadi Tujuan Instruksional, skrip fasilitasi guru per slide, kebutuhan persiapan/software, troubleshooting, dan rubrik penilaian guru).
-2. readiness_score (0–100): Skor kesiapan sumber setelah memperhitungkan informasi eksplisit dan kualitas konteks untuk direkonstruksi oleh Agent AI.
-3. detected_title: Deteksi atau rumuskan judul modul/unit pembelajaran paling tepat.
-4. detected_duration_minutes: Deteksi total durasi (dalam menit; hitung JP jika ada, default 120 jika tidak tertulis).
-5. category_recommendations:
+   - agent_strategy_summary: Jelaskan secara spesifik dan operasional bagaimana Agent AI merekonstruksi seluruh artefak target dari sumber ini.
+2. readiness_score (0–100): Skor Kesiapan Dokumen untuk Rekonstruksi.
+3. detected_title & detected_duration_minutes (default 120 jika tidak tertulis).
+4. category_recommendations:
    - recommended_age_group ("Usia 05–10", "Usia 10–14", atau "Usia 14–19") + age_reasoning.
    - recommended_topics (1–3 Pilar Topik Intel SFI, urutan pertama "UTAMA (Primary Theme)", sisanya "PENDUKUNG (Secondary)") + sub_skill + reasoning berbasis bukti isi dokumen.
    - recommended_subject_area ("Sains, Teknologi, Rekayasa, Matematika (STEM)", "Manusia", atau "Seni Bahasa") + subject_area_reasoning + detected_specific_subjects.
-6. content_structure_audit: Wajib periksa & rekonstruksi 6 unsur inti berikut secara berurutan:
-   - "Judul & Identitas Modul"
-   - "Sub-unit & Alokasi Waktu"
-   - "Tujuan Instruksional & Hasil Pembelajaran"
-   - "Rincian Aktivitas & Skenario Fasilitasi Guru"
-   - "Perangkat Lunak, Teknologi & Tautan Modul"
-   - "Rubrik Penilaian & Pemecahan Masalah"
-   Gunakan TEPAT salah satu status berbasis agen:
-   - "DITEMUKAN_DI_SUMBER" (jika tertulis eksplisit pada dokumen sumber)
-   - "DIREKONSTRUKSI_AGENT" (jika tidak tertulis eksplisit, misal skenario mengajar guru pada LKPD siswa, namun berhasil disimpulkan dan dirumuskan secara konkret pada extracted_summary)
-   - "PERLU_DILENGKAPI" (jika memerlukan konfirmasi spesifik pengguna di Halaman 2, seperti link software pasti atau alokasi waktu kelas).
-   Pada extracted_summary, tuliskan ringkasan konkret hasil temuan ATAU hasil rekonstruksi agen yang siap diteruskan ke tahap Generate!
-7. sfi_gap_recommendations: Identifikasi 3–5 hal spesifik yang masih perlu dikonfirmasi/dilengkapi pengguna di Halaman 2 (misal tautan software/tools, detail langkah guru, percabangan Opsi 1 Non-Tech vs Opsi 2 Tech, troubleshooting, atau penyesuaian durasi). Pada suggested_addition, berikan draf teks operasional siap edit.
+5. content_structure_audit: 6 unsur inti ("Judul & Identitas Modul", "Sub-unit & Alokasi Waktu", "Tujuan Instruksional & Hasil Pembelajaran", "Rincian Aktivitas & Skenario Fasilitasi Guru", "Perangkat Lunak, Teknologi & Tautan Modul", "Rubrik Penilaian & Pemecahan Masalah") dengan status DITEMUKAN_DI_SUMBER / DIREKONSTRUKSI_AGENT / PERLU_DILENGKAPI.
+6. sfi_gap_recommendations: 3–5 hal spesifik yang perlu dikonfirmasi/dilengkapi pengguna di Halaman 2.
+7. source_extraction: Ekstrak bukti eksplisit dari dokumen (document_title, subject, grade_level, learning_phase, topic, explicit_objectives, student_activities, instructions, questions, tools_and_materials, expected_student_products, assessment_criteria, estimated_duration_minutes, evidence_locations dengan filename/page/section/quote).
+8. pedagogical_reconstruction: Susun TEPAT 20 elemen desain pembelajaran (learning_context, key_concepts, learning_objectives, learning_outcomes, real_world_application, prerequisite_knowledge, teacher_preparation, required_tools_and_materials, introduction_activities, development_activities, conclusion_activities, teacher_facilitation_instructions, student_activity_descriptions, guiding_questions, assessment_strategy, assessment_rubric, reflection_questions, social_emotional_learning_opportunities, relevant_intel_sfi_mindset, relevant_intel_sfi_skillset), masing-masing dengan status (DITEMUKAN_DI_SUMBER / DIREKONSTRUKSI_AGENT / PERLU_DILENGKAPI), source_evidence, provenance, reconstructed_content (jika ada/dapat disimpulkan), dan missing_note (jika PERLU_DILENGKAPI).
 
 MATERI MENTAH SUMBER:
 ${cleanRawText}`;
@@ -872,7 +1214,6 @@ ${cleanRawText}`;
         }
       }
 
-      parsed.readiness_score = Math.max(0, Math.min(100, Math.round(Number(parsed.readiness_score) || 65)));
       const rawDur = Number(parsed.detected_duration_minutes);
       parsed.detected_duration_minutes =
         Number.isFinite(rawDur) && rawDur >= 30 && rawDur <= 360 ? Math.round(rawDur) : 120;
@@ -881,7 +1222,8 @@ ${cleanRawText}`;
         parsed.category_recommendations.recommended_topics = parsed.category_recommendations.recommended_topics.slice(0, 3);
       }
 
-      return res.json(parsed);
+      const finalized = finalizeAuditResultDeterministic(parsed, cleanRawText);
+      return res.json(finalized);
     } catch (err) {
       console.error('Document audit error:', err);
       const mapped = mapGeminiError(err);
@@ -902,12 +1244,13 @@ ${cleanRawText}`;
         totalDurationMinutes,
         revisionInstruction,
         existingStage1,
+        auditContext,
       } = req.body ?? {};
 
       const cleanRawText = String(rawText || '').trim().slice(0, MAX_SOURCE_TEXT_CHARS);
       const cleanModuleTitle = String(moduleTitle || '').trim().slice(0, 180);
 
-      if (!cleanRawText) {
+      if (!cleanRawText && !auditContext) {
         return res.status(400).json({ error: 'Masukkan teks materi mentah atau unggah berkas sumber terlebih dahulu.' });
       }
       if (!ageGroup || !AGE_HEX_MAP[ageGroup]) {
@@ -970,8 +1313,11 @@ ATURAN KONTEN TAHAP 2.1:
 - section_5_assessment_rubric: minimal 3 kriteria rubrik 3 level (Mendekati Harapan, Memenuhi Ekspektasi, Melebihi Ekspektasi) yang spesifik mengukur tujuan pembelajaran dan pilar SFI.
 ${revisionInstruction ? `\nINSTRUKSI REVISI KHUSUS DARI PENDIDIK:\n${revisionInstruction}\n` : ''}
 ${existingStage1 ? `\nDRAF TAHAP 1 SEBELUMNYA (untuk diperbaiki sesuai instruksi):\n${JSON.stringify(existingStage1).slice(0, 12000)}\n` : ''}
-MATERI MENTAH SUMBER & TAMBAHAN AUDIT SFI:
-${cleanRawText}`;
+${
+  auditContext
+    ? `HASIL EKSTRAKSI & REKONSTRUKSI AUDIT (GUNAKAN LANGSUNG TANPA MENGULANG ANALISIS DOKUMEN MENTAH):\n${JSON.stringify(auditContext).slice(0, 18000)}`
+    : `MATERI MENTAH SUMBER & TAMBAHAN AUDIT SFI:\n${cleanRawText}`
+}`;
 
       const ai = getGeminiClient(getRequestGeminiApiKey(req));
       const response = await generateContentWithRetry(ai, {
@@ -1002,6 +1348,12 @@ ${cleanRawText}`;
           subject_badge_hex: subjectBadgeHex,
         },
       };
+      if (auditContext?.pedagogical_reconstruction) {
+        parsed.pedagogical_reconstruction = auditContext.pedagogical_reconstruction;
+      }
+      if (auditContext?.curriculum_alignment) {
+        parsed.curriculum_alignment = auditContext.curriculum_alignment;
+      }
 
       return res.json(parsed);
     } catch (err) {
@@ -1087,10 +1439,11 @@ ${cleanRawText.slice(0, 18000) || '(Gunakan hasil Tahap 1.)'}`;
   // Stage 3: Generate Adaptive Student Worksheet + Working Files Bundle
   app.post('/api/generate/stage-3', async (req, res) => {
     try {
-      const { stage1, teacher_deck_slides, rawText = '', revisionInstruction } = req.body ?? {};
-      if (!stage1 || !Array.isArray(teacher_deck_slides) || teacher_deck_slides.length === 0) {
-        return res.status(400).json({ error: 'Data Tahap 1 dan Tahap 2 diperlukan sebelum menjalankan Tahap 3.' });
+      const { stage1, teacher_deck_slides = [], rawText = '', revisionInstruction } = req.body ?? {};
+      if (!stage1 || !stage1.section_1_overview) {
+        return res.status(400).json({ error: 'Data Tahap 1 diperlukan sebelum menjalankan Tahap 3.' });
       }
+      const slidesList = Array.isArray(teacher_deck_slides) ? teacher_deck_slides : [];
       const cleanRawText = String(rawText || '').trim().slice(0, MAX_SOURCE_TEXT_CHARS);
 
       const ageGroup: string = stage1.metadata.age_group;
@@ -1110,12 +1463,20 @@ ${cleanRawText.slice(0, 18000) || '(Gunakan hasil Tahap 1.)'}`;
 - WAJIB menyertakan tugas bertipe "CODE_OR_PARAMETER_LAB" (eksperimen kode/parameter/threshold), analisis batas sistem (false positive, false negative, atau edge cases), serta pertanyaan mendalam di bagian reflection tentang etika teknologi, bias algoritma, dan privasi data.`;
       }
 
-      const slideIndexMap = teacher_deck_slides
-        .map(
-          (s: { slide_number: number; phase: string; slide_title: string; branch_track: string }) =>
-            `Slide ${s.slide_number} [${s.phase} / ${s.branch_track}]: ${s.slide_title}`
-        )
-        .join('\n');
+      const slideIndexMap =
+        slidesList.length > 0
+          ? slidesList
+              .map(
+                (s: { slide_number: number; phase: string; slide_title: string; branch_track: string }) =>
+                  `Slide ${s.slide_number} [${s.phase} / ${s.branch_track}]: ${s.slide_title}`
+              )
+              .join('\n')
+          : stage1.section_1_overview
+              .map(
+                (o: { phase: string; slide_range: string; activity_highlights: string[] }) =>
+                  `${o.slide_range} [${o.phase}]: ${o.activity_highlights.join('; ')}`
+              )
+              .join('\n');
 
       const prompt = `TUGAS TAHAP 3 — GENERATE ADAPTIVE STUDENT WORKSHEET (LKPD A4) & WORKING FILES BUNDLE.
 
@@ -1126,7 +1487,7 @@ METADATA MODUL:
 - Mata Pelajaran: ${stage1.metadata.specific_subjects.join(', ')}
 - Perangkat Lunak / Alat: ${stage1.cover_summary.software_and_tools.join(', ')}
 
-DAFTAR SLIDE TEACHER DECK RESMI (linked_slide_range WAJIB 100% berada dalam rentang Slide 1 s.d. Slide ${teacher_deck_slides.length}):
+REFERENSI SLIDE / FASE RESMI:
 ${slideIndexMap}
 
 ${ageAdaptationRules}

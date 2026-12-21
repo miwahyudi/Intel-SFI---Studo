@@ -293,6 +293,73 @@ export const SFI_V2_COMPLETE_JSON_SCHEMA = {
         },
       },
     },
+    pedagogical_reconstruction: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: { type: 'string' },
+          element_label: { type: 'string' },
+          status: {
+            type: 'string',
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: 'string' },
+          provenance: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                filename: { type: 'string' },
+                page: {},
+                section: { type: 'string' },
+                quote: { type: 'string' },
+              },
+            },
+          },
+          reconstructed_content: { type: 'string' },
+          missing_note: { type: 'string' },
+        },
+      },
+    },
+    curriculum_alignment: {
+      type: 'object',
+      properties: {
+        curriculum_name: { type: 'string' },
+        curriculum_version: { type: 'string' },
+        cp_code: { type: 'string' },
+        cp_element: { type: 'string' },
+        cp_description: { type: 'string' },
+        phase: { type: 'string' },
+        grade: { type: 'string' },
+        learning_objectives: { type: 'array', items: { type: 'string' } },
+        learning_indicators: { type: 'array', items: { type: 'string' } },
+        assessment_evidence: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    generation_scope: {
+      type: 'object',
+      properties: {
+        educator_guide_ready: { type: 'boolean' },
+        teacher_deck_ready: { type: 'boolean' },
+        student_worksheet_ready: { type: 'boolean' },
+        working_files_ready: { type: 'boolean' },
+        educator_guide_status: { type: 'string', enum: ['READY', 'NOT_GENERATED'] },
+        teacher_deck_status: { type: 'string', enum: ['READY', 'NOT_GENERATED'] },
+        student_worksheet_status: { type: 'string', enum: ['READY', 'NOT_GENERATED'] },
+        working_files_status: { type: 'string', enum: ['READY', 'NOT_GENERATED'] },
+        source_type: {
+          type: 'string',
+          enum: [
+            'RANCANGAN_PEMBELAJARAN_GURU',
+            'WORKSHEET_SISWA_LKPD',
+            'BAHAN_AJAR_ARTIKEL',
+            'IDE_ATAU_TOPIK_MENTAH',
+          ],
+        },
+      },
+    },
   },
 } as const;
 

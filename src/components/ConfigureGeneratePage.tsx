@@ -42,7 +42,7 @@ interface ConfigureGeneratePageProps {
   onToggleGapSelection: (index: number) => void;
   onChangeEducatorNotes: (value: string) => void;
   onBackToAudit: () => void;
-  onGenerate: () => void;
+  onGenerate: (options?: { educatorGuideOnly?: boolean }) => void;
   progress: PipelineProgress;
 }
 
@@ -61,6 +61,10 @@ export function ConfigureGeneratePage({
   progress,
 }: ConfigureGeneratePageProps) {
   const [subjectTagInput, setSubjectTagInput] = useState('');
+  const [showCurriculumPanel, setShowCurriculumPanel] = useState(false);
+  const [educatorGuideOnly, setEducatorGuideOnly] = useState(
+    () => auditResult?.input_source_analysis?.detected_source_type === 'WORKSHEET_SISWA_LKPD'
+  );
 
   const introMin = Math.round(config.totalDurationMinutes * 0.2);
   const concMin = Math.round(config.totalDurationMinutes * 0.1);
@@ -713,16 +717,145 @@ export function ConfigureGeneratePage({
             />
           </section>
 
-          {/* 3. Panel Eksekusi Generate (3 Tahap Berantai + Progres Real-Time) */}
+          {/* Opsional: Penyelarasan Kurikulum Indonesia (Tidak memblokir proses) */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Penyelarasan Kurikulum Indonesia (Opsional)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Isi jika ingin menautkan kode/elemen Capaian Pembelajaran (CP) resmi. Tidak wajib dan tidak mengarang referensi CP.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCurriculumPanel((v) => !v)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0068B5] shrink-0"
+              >
+                {showCurriculumPanel ? 'Tutup' : 'Isi Referensi CP'}
+              </button>
+            </div>
+            {showCurriculumPanel && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <input
+                  type="text"
+                  value={config.curriculumAlignment?.curriculum_name ?? ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      curriculumAlignment: {
+                        ...config.curriculumAlignment,
+                        curriculum_name: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Nama Kurikulum (mis. Kurikulum Merdeka 2024)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0068B5] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={config.curriculumAlignment?.cp_code ?? ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      curriculumAlignment: {
+                        ...config.curriculumAlignment,
+                        cp_code: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Kode CP (opsional)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0068B5] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={config.curriculumAlignment?.phase ?? ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      curriculumAlignment: {
+                        ...config.curriculumAlignment,
+                        phase: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Fase (mis. Fase D)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0068B5] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={config.curriculumAlignment?.grade ?? ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      curriculumAlignment: {
+                        ...config.curriculumAlignment,
+                        grade: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Kelas (mis. Kelas 7)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0068B5] focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={config.curriculumAlignment?.cp_description ?? ''}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      curriculumAlignment: {
+                        ...config.curriculumAlignment,
+                        cp_description: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Deskripsi CP atau Elemen CP resmi dari dokumen sekolah/Kemendikbud..."
+                  className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0068B5] focus:outline-none"
+                />
+              </div>
+            )}
+          </section>
+
+          {/* 3. Panel Eksekusi Generate (Hemat AI / 3 Tahap Berantai) */}
           <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="space-y-1">
+            <div className="space-y-2">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#0068B5]" />
-                Panel Eksekusi Generate (3 Tahap Berantai)
+                Panel Eksekusi Generate (Optimasi Kuota Gratis AI)
               </h2>
-              <p className="text-xs text-slate-600">
-                Menyusun 4 artefak sinkron sesuai JSON Schema V2.0. Setelah selesai, aplikasi otomatis membawa Anda ke Halaman 3 (Workspace Hasil Modul).
-              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={progress.active}
+                  onClick={() => setEducatorGuideOnly(true)}
+                  className={`text-left p-3 rounded-lg border text-xs transition-colors ${
+                    educatorGuideOnly
+                      ? 'border-[#0068B5] bg-sky-50/70 text-[#004A86]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="font-bold">Panduan Pendidik Saja (1 Panggilan AI)</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Rekomendasi hemat kuota &amp; konversi LKPD. Teacher Deck &amp; LKPD dapat dibuat on-demand di Workspace.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  disabled={progress.active}
+                  onClick={() => setEducatorGuideOnly(false)}
+                  className={`text-left p-3 rounded-lg border text-xs transition-colors ${
+                    !educatorGuideOnly
+                      ? 'border-[#0068B5] bg-sky-50/70 text-[#004A86]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="font-bold">Paket Lengkap 3 Tahap (3 Panggilan AI)</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Menyusun Panduan Pendidik A4, Teacher Deck 16:9, LKPD Adaptif, dan Working Files sekaligus.
+                  </div>
+                </button>
+              </div>
             </div>
 
             {/* Real-Time Stage Progress Tracker */}
@@ -798,19 +931,21 @@ export function ConfigureGeneratePage({
 
             <button
               type="button"
-              onClick={onGenerate}
+              onClick={() => onGenerate({ educatorGuideOnly })}
               disabled={!canGenerate}
               className="w-full py-3.5 px-5 rounded-lg bg-[#0068B5] hover:bg-[#00518F] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
             >
               {progress.active ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Menyusun Paket Modul — Tahap {progress.currentStage} dari 3...
+                  Menyusun Paket Modul — Tahap {progress.currentStage} dari {educatorGuideOnly ? 1 : 3}...
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  Generate Paket Modul Intel SFI (4 Artefak Lengkap)
+                  {educatorGuideOnly
+                    ? 'Generate Panduan Pendidik A4 (Tahap 1)'
+                    : 'Generate Paket Modul Intel SFI (4 Artefak Lengkap)'}
                 </>
               )}
             </button>

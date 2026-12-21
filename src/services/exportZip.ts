@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { getTopicMeta, type SfiModulePackageV2 } from '../types/sfi';
+import { getArtifactReadiness, getTopicMeta, type SfiModulePackageV2 } from '../types/sfi';
 
 function escapeHtml(text: string): string {
   return String(text ?? '')
@@ -231,6 +231,40 @@ function buildStandaloneDeckHtml(pkg: SfiModulePackageV2): string {
 </html>`;
 }
 
+export interface ZipBundleEntry {
+  path: string;
+  content: string;
+}
+
+export function buildCompleteZipBundleEntries(pkg: SfiModulePackageV2): ZipBundleEntry[] {
+  const readiness = getArtifactReadiness(pkg);
+  if (readiness.educatorGuide !== 'READY') {
+    throw new Error('Panduan Pendidik belum siap (status: NOT_GENERATED).');
+  }
+
+  const entries: ZipBundleEntry[] = [
+    { path: '00_sfi_module_schema_v2.json', content: JSON.stringify(pkg, null, 2) },
+    { path: '01_panduan_pendidik_a4.html', content: buildStandaloneEducatorHtml(pkg) },
+  ];
+
+  if (readiness.teacherDeck === 'READY' && pkg.teacher_deck_slides.length > 0) {
+    entries.push({ path: '02_teacher_deck_16x9.html', content: buildStandaloneDeckHtml(pkg) });
+  }
+
+  if (readiness.studentWorksheet === 'READY' && pkg.student_worksheet.tasks.length > 0) {
+    entries.push({ path: '03_student_worksheet_lkpd_a4.html', content: buildStandaloneWorksheetHtml(pkg) });
+  }
+
+  if (readiness.workingFiles === 'READY' && pkg.working_files_bundle.length > 0) {
+    for (const file of pkg.working_files_bundle) {
+      const safeName = file.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+      entries.push({ path: `04_working_files/${safeName}`, content: file.content });
+    }
+  }
+
+  return entries;
+}
+
 export async function downloadCompleteZipBundle(pkg: SfiModulePackageV2): Promise<void> {
   const zip = new JSZip();
   const slug =
@@ -239,17 +273,9 @@ export async function downloadCompleteZipBundle(pkg: SfiModulePackageV2): Promis
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '') || 'intel_sfi_module';
 
-  zip.file('00_sfi_module_schema_v2.json', JSON.stringify(pkg, null, 2));
-  zip.file('01_panduan_pendidik_a4.html', buildStandaloneEducatorHtml(pkg));
-  zip.file('02_teacher_deck_16x9.html', buildStandaloneDeckHtml(pkg));
-  zip.file('03_student_worksheet_lkpd_a4.html', buildStandaloneWorksheetHtml(pkg));
-
-  const wfFolder = zip.folder('04_working_files');
-  if (wfFolder) {
-    for (const file of pkg.working_files_bundle) {
-      const safeName = file.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-      wfFolder.file(safeName, file.content);
-    }
+  const entries = buildCompleteZipBundleEntries(pkg);
+  for (const entry of entries) {
+    zip.file(entry.path, entry.content);
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });

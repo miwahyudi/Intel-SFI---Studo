@@ -13,12 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  clearCustomGoogleClientId,
   DEFAULT_CONFIGURED_OAUTH_CLIENT_ID,
   getEffectiveGoogleClientId,
   getEnvGoogleClientId,
-  getGoogleClientIdSource,
+  getGoogleClientIdResolution,
   getSavedCustomGoogleClientId,
   saveCustomGoogleClientId,
+  validateGoogleClientIdFormat,
   WORKSPACE_SCOPES,
 } from '../services/googleWorkspace';
 import {
@@ -53,6 +55,7 @@ export function GoogleSettingsModal({
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [clientIdInput, setClientIdInput] = useState('');
+  const [clientIdError, setClientIdError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const geminiInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -61,6 +64,7 @@ export function GoogleSettingsModal({
       setGeminiKeyInput(getSavedGeminiApiKey());
       setShowGeminiKey(false);
       setClientIdInput(getSavedCustomGoogleClientId());
+      setClientIdError(null);
       setSavedNotice(false);
       if (missingGeminiKeyPrompt) {
         setTimeout(() => {
@@ -83,21 +87,32 @@ export function GoogleSettingsModal({
     none: 'Belum Diatur',
   };
 
-  const source = getGoogleClientIdSource();
-  const effectiveId = getEffectiveGoogleClientId();
+  const resolution = getGoogleClientIdResolution();
+  const source = resolution.source;
+  const effectiveId = resolution.clientId;
   const envClientId = getEnvGoogleClientId();
+  const savedCustomClientId = getSavedCustomGoogleClientId();
 
   const sourceLabel: Record<typeof source, string> = {
     localStorage: 'Kustom (localStorage browser)',
     env: 'Environment (VITE_GOOGLE_CLIENT_ID)',
-    default: 'Bawaan Aplikasi',
+    default: 'Bawaan AI Studio (firebase-applet-config.json)',
     none: 'Belum Diatur',
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedClientId = clientIdInput.trim();
+    if (trimmedClientId) {
+      const check = validateGoogleClientIdFormat(trimmedClientId);
+      if (!check.valid) {
+        setClientIdError(check.reason || 'Format Client ID tidak valid.');
+        return;
+      }
+    }
+    setClientIdError(null);
     saveGeminiApiKey(geminiKeyInput);
-    saveCustomGoogleClientId(clientIdInput);
+    saveCustomGoogleClientId(trimmedClientId);
     const nextEffective = getEffectiveGoogleClientId();
     setSavedNotice(true);
     onSaved?.(nextEffective);
@@ -107,11 +122,22 @@ export function GoogleSettingsModal({
     }, 550);
   };
 
+  const handleClearCustomClientId = () => {
+    setClientIdInput('');
+    setClientIdError(null);
+    clearCustomGoogleClientId();
+    const nextEffective = getEffectiveGoogleClientId();
+    onSaved?.(nextEffective);
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1200);
+  };
+
   const handleReset = () => {
     setGeminiKeyInput('');
     saveGeminiApiKey('');
     setClientIdInput('');
-    saveCustomGoogleClientId('');
+    setClientIdError(null);
+    clearCustomGoogleClientId();
     const nextEffective = getEffectiveGoogleClientId();
     onSaved?.(nextEffective);
     setSavedNotice(true);
@@ -262,16 +288,37 @@ export function GoogleSettingsModal({
               id="custom-google-client-id"
               type="text"
               value={clientIdInput}
-              onChange={(e) => setClientIdInput(e.target.value)}
+              onChange={(e) => {
+                setClientIdInput(e.target.value);
+                if (clientIdError) setClientIdError(null);
+              }}
               placeholder="Contoh: 1234567890-abcdefg.apps.googleusercontent.com"
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:border-[#0068B5] focus:outline-none focus:ring-2 focus:ring-[#0068B5]/15"
             />
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Kosongkan untuk menggunakan fallback otomatis dari{' '}
-              <code className="font-mono text-slate-700">VITE_GOOGLE_CLIENT_ID</code>
-              {envClientId ? ' (terdeteksi)' : ''} atau konfigurasi OAuth bawaan aplikasi
-              {DEFAULT_CONFIGURED_OAUTH_CLIENT_ID ? ' (tersedia)' : ''}.
-            </p>
+            {clientIdError && (
+              <p className="text-[11px] font-medium text-rose-700">{clientIdError}</p>
+            )}
+            {resolution.staleLocalStorageIgnored && (
+              <p className="text-[11px] text-amber-700">
+                Client ID kustom lama di localStorage diabaikan karena {source === 'env' ? 'VITE_GOOGLE_CLIENT_ID deployment aktif' : 'formatnya tidak valid'}.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500 leading-relaxed flex-1">
+                Prioritas: <code className="font-mono text-slate-700">VITE_GOOGLE_CLIENT_ID</code>
+                {envClientId ? ' (terdeteksi)' : ''} → Kustom browser → Bawaan aplikasi
+                {DEFAULT_CONFIGURED_OAUTH_CLIENT_ID ? ' (tersedia)' : ''}.
+              </p>
+              {savedCustomClientId && (
+                <button
+                  type="button"
+                  onClick={handleClearCustomClientId}
+                  className="text-[11px] font-semibold text-rose-700 hover:text-rose-800 underline underline-offset-2 shrink-0"
+                >
+                  Hapus Client ID Kustom
+                </button>
+              )}
+            </div>
 
             {/* Scopes Info */}
             <div className="rounded-lg bg-sky-50/70 border border-sky-200/80 p-3 space-y-1.5">

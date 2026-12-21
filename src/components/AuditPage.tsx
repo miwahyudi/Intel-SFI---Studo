@@ -33,6 +33,7 @@ import {
   extractTextFromPdfClient,
   MAX_EXTRACTED_TEXT_CHARS,
 } from '../services/pdfClientParser';
+import { extractTextFromPptxClient } from '../services/pptxClientParser';
 import { fetchJsonSafe } from '../services/httpClient';
 import {
   listDriveDrafts,
@@ -127,6 +128,8 @@ export function AuditPage({
   const [parseNotice, setParseNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
+  const [showReadinessBreakdown, setShowReadinessBreakdown] = useState(false);
+  const [showReconstructionTable, setShowReconstructionTable] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
 
   // Google Drive Draft Loader State
@@ -185,11 +188,14 @@ export function AuditPage({
 
     const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
     const isPdf = ext === '.pdf' || file.type === 'application/pdf';
+    const isPptx =
+      ext === '.pptx' ||
+      file.type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     const isPlainText = ['.txt', '.md', '.csv', '.json'].includes(ext);
     const isDocx = ext === '.docx';
 
-    if (!isPdf && !isPlainText && !isDocx) {
-      setUploadError('Format berkas tidak didukung. Gunakan PDF, DOCX, TXT, MD, CSV, atau JSON.');
+    if (!isPdf && !isPptx && !isPlainText && !isDocx) {
+      setUploadError('Format berkas tidak didukung. Gunakan PDF, PPTX, DOCX, TXT, MD, CSV, atau JSON.');
       return;
     }
 
@@ -225,6 +231,32 @@ export function AuditPage({
         } else {
           setParseNotice(
             `Berhasil mengekstrak ${result.pageCount} halaman PDF (${result.text.length.toLocaleString('id-ID')} karakter) langsung di browser.`
+          );
+        }
+        return;
+      }
+
+      if (isPptx) {
+        setParseStatus('Membaca berkas presentasi PPTX langsung di browser...');
+        const result = await extractTextFromPptxClient(file, (curr, total) => {
+          setParseStatus(`Mengekstrak slide PPTX di browser (slide ${curr}/${total})...`);
+        });
+
+        onChangeConfig({
+          ...config,
+          uploadedFileName: file.name,
+          pdfBase64: undefined,
+          pdfMimeType: undefined,
+          rawText: result.text,
+        });
+
+        if (result.truncated) {
+          setParseNotice(
+            `Berhasil mengekstrak ${result.slideCount} slide PPTX di browser. Teks dipotong otomatis ke ${MAX_EXTRACTED_TEXT_CHARS.toLocaleString('id-ID')} karakter.`
+          );
+        } else {
+          setParseNotice(
+            `Berhasil mengekstrak ${result.slideCount} slide PPTX (${result.text.length.toLocaleString('id-ID')} karakter) langsung di browser.`
           );
         }
         return;
@@ -475,7 +507,7 @@ export function AuditPage({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx,.txt,.md,.csv,.json"
+                accept=".pdf,.pptx,.docx,.txt,.md,.csv,.json"
                 className="hidden"
                 onChange={(e) => void handleFileSelected(e.target.files?.[0])}
               />
@@ -777,6 +809,146 @@ export function AuditPage({
               </table>
             </div>
           </section>
+
+          {/* Skor Kesiapan Dokumen untuk Rekonstruksi + Rincian Deterministik + 4 Lapisan Transparansi */}
+          {(auditResult.readiness_breakdown || auditResult.structured_audit_layers) && (
+            <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {auditResult.readiness_score_label || 'Skor Kesiapan Dokumen untuk Rekonstruksi'} ({auditResult.readiness_score}/100)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Dihitung secara deterministik dari kelengkapan dokumen sumber (bukan penilaian kualitas pembelajaran).
+                  </p>
+                </div>
+                {auditResult.readiness_breakdown && (
+                  <button
+                    type="button"
+                    onClick={() => setShowReadinessBreakdown((v) => !v)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0068B5]"
+                  >
+                    {showReadinessBreakdown ? 'Sembunyikan Rincian Skor' : 'Lihat Kriteria & Bobot Skor'}
+                  </button>
+                )}
+              </div>
+
+              {showReadinessBreakdown && auditResult.readiness_breakdown && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                  {auditResult.readiness_breakdown.criteria.map((c) => (
+                    <div key={c.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-slate-800">
+                        <span>{c.label}</span>
+                        <span className="font-mono tabular-nums text-[#0068B5]">
+                          {c.earned_points}/{c.max_points}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">{c.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {auditResult.structured_audit_layers && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-1.5">
+                    <div className="text-xs font-bold text-emerald-800">
+                      1. Bukti Sumber ({auditResult.structured_audit_layers.source_evidence.length})
+                    </div>
+                    <ul className="space-y-1 text-[11px] text-slate-700 max-h-36 overflow-y-auto">
+                      {auditResult.structured_audit_layers.source_evidence.slice(0, 6).map((item, i) => (
+                        <li key={i}>
+                          <strong className="text-slate-900">{item.label}:</strong> {item.content}
+                          {item.provenance?.[0] && (
+                            <span className="block text-[10px] font-mono text-emerald-700">
+                              Sumber: {[item.provenance[0].filename, item.provenance[0].page ? `Hal. ${item.provenance[0].page}` : '', item.provenance[0].section].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                      {auditResult.structured_audit_layers.source_evidence.length === 0 && (
+                        <li className="text-slate-500">Belum ada bukti eksplisit terdeteksi.</li>
+                      )}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-3.5 space-y-1.5">
+                    <div className="text-xs font-bold text-[#004A86]">
+                      2. Interpretasi &amp; Rekonstruksi AI ({auditResult.structured_audit_layers.ai_interpretation.length})
+                    </div>
+                    <ul className="space-y-1 text-[11px] text-slate-700 max-h-36 overflow-y-auto">
+                      {auditResult.structured_audit_layers.ai_interpretation.slice(0, 6).map((item, i) => (
+                        <li key={i}>
+                          <strong className="text-slate-900">{item.label}:</strong> {item.content}
+                        </li>
+                      ))}
+                      {auditResult.structured_audit_layers.ai_interpretation.length === 0 && (
+                        <li className="text-slate-500">Tidak ada interpretasi tambahan.</li>
+                      )}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5 space-y-1.5">
+                    <div className="text-xs font-bold text-amber-800">
+                      3. Informasi Kurang ({auditResult.structured_audit_layers.missing_information.length})
+                    </div>
+                    <ul className="space-y-1 text-[11px] text-slate-700 max-h-36 overflow-y-auto">
+                      {auditResult.structured_audit_layers.missing_information.slice(0, 6).map((item, i) => (
+                        <li key={i}>
+                          <strong className="text-slate-900">{item.label}:</strong> {item.reason}
+                        </li>
+                      ))}
+                      {auditResult.structured_audit_layers.missing_information.length === 0 && (
+                        <li className="text-emerald-700">Seluruh elemen utama tersedia atau terekonstruksi.</li>
+                      )}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                    <div className="text-xs font-bold text-slate-800">
+                      4. Rekomendasi ({auditResult.structured_audit_layers.recommendations.length})
+                    </div>
+                    <ul className="space-y-1 text-[11px] text-slate-700 max-h-36 overflow-y-auto">
+                      {auditResult.structured_audit_layers.recommendations.slice(0, 5).map((item, i) => (
+                        <li key={i}>
+                          <strong className="text-slate-900">{item.category}:</strong> {item.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {auditResult.pedagogical_reconstruction && auditResult.pedagogical_reconstruction.length > 0 && (
+                <div className="pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowReconstructionTable((v) => !v)}
+                    className="text-xs font-semibold text-[#0068B5] hover:underline"
+                  >
+                    {showReconstructionTable
+                      ? 'Sembunyikan 20 Elemen Rekonstruksi Pedagogis'
+                      : `Tampilkan 20 Elemen Rekonstruksi Pedagogis (${auditResult.pedagogical_reconstruction.length})`}
+                  </button>
+                  {showReconstructionTable && (
+                    <div className="mt-3 max-h-72 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                      {auditResult.pedagogical_reconstruction.map((el) => (
+                        <div key={el.element_key} className="p-2.5 flex flex-wrap items-start justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-900">{el.element_label}</div>
+                            <div className="text-[11px] text-slate-600 mt-0.5">
+                              {el.source_evidence || el.reconstructed_content || el.missing_note || '-'}
+                            </div>
+                          </div>
+                          <ElementStatusBadge status={el.status} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Collapsible Raw JSON Audit */}
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">

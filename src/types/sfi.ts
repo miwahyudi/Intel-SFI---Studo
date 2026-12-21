@@ -1,3 +1,10 @@
+import {
+  INTERNAL_AGE_GROUPS,
+  INTERNAL_SFI_TOPICS,
+  INTERNAL_SUBJECT_AREAS,
+} from '../data/sfiKnowledgeBase';
+import { validateModuleConsistency } from '../services/consistencyValidator';
+
 export type AgeGroup = 'Usia 05–10' | 'Usia 10–14' | 'Usia 14–19';
 
 export type TopicName =
@@ -181,6 +188,43 @@ export interface SfiWorkingFile {
   content: string;
 }
 
+export interface PedagogicalReconstructionElement {
+  element_key: PedagogicalElementKey;
+  element_label: string;
+  status: AuditElementStatus;
+  source_evidence?: string;
+  provenance?: SourceEvidenceProvenance[];
+  reconstructed_content?: string;
+  missing_note?: string;
+}
+
+export interface IndonesianCurriculumAlignment {
+  curriculum_name?: string;
+  curriculum_version?: string;
+  cp_code?: string;
+  cp_element?: string;
+  cp_description?: string;
+  phase?: string;
+  grade?: string;
+  learning_objectives?: string[];
+  learning_indicators?: string[];
+  assessment_evidence?: string[];
+}
+
+export type ArtifactReadinessStatus = 'READY' | 'NOT_GENERATED';
+
+export interface ModuleGenerationScope {
+  educator_guide_ready: boolean;
+  teacher_deck_ready: boolean;
+  student_worksheet_ready: boolean;
+  working_files_ready: boolean;
+  educator_guide_status?: ArtifactReadinessStatus;
+  teacher_deck_status?: ArtifactReadinessStatus;
+  student_worksheet_status?: ArtifactReadinessStatus;
+  working_files_status?: ArtifactReadinessStatus;
+  source_type?: DetectedSourceType;
+}
+
 export interface SfiModulePackageV2 {
   schema_version: '2.0-SFI-COMPLETE';
   metadata: SfiMetadata;
@@ -193,6 +237,9 @@ export interface SfiModulePackageV2 {
   teacher_deck_slides: SfiTeacherDeckSlide[];
   student_worksheet: SfiStudentWorksheet;
   working_files_bundle: SfiWorkingFile[];
+  pedagogical_reconstruction?: PedagogicalReconstructionElement[];
+  curriculum_alignment?: IndonesianCurriculumAlignment;
+  generation_scope?: ModuleGenerationScope;
 }
 
 export interface Stage1Payload {
@@ -204,6 +251,8 @@ export interface Stage1Payload {
   section_3_activity_guide: SfiActivityGuide;
   section_4_troubleshooting: SfiTroubleshootingItem[];
   section_5_assessment_rubric: SfiAssessmentRubricItem[];
+  pedagogical_reconstruction?: PedagogicalReconstructionElement[];
+  curriculum_alignment?: IndonesianCurriculumAlignment;
 }
 
 export interface Stage2Payload {
@@ -243,10 +292,28 @@ export interface GeneratorInputConfig {
   subjectArea: SubjectArea;
   specificSubjects: string;
   totalDurationMinutes: number;
+  curriculumAlignment?: IndonesianCurriculumAlignment;
+}
+
+export type ValidationStatus = 'VALID' | 'PARTIAL' | 'INVALID';
+
+export interface CrossArtifactCheckResult {
+  id: string;
+  label: string;
+  status: 'PASS' | 'WARN' | 'FAIL' | 'SKIPPED_NOT_GENERATED';
+  detail: string;
 }
 
 export interface SyncAuditReport {
   isValid: boolean;
+  validationStatus?: ValidationStatus;
+  partialNotice?: string;
+  artifactStatuses?: {
+    educatorGuide: ArtifactReadinessStatus;
+    teacherDeck: ArtifactReadinessStatus;
+    studentWorksheet: ArtifactReadinessStatus;
+    workingFiles: ArtifactReadinessStatus;
+  };
   totalSlides: number;
   overviewDurationSum: number;
   expectedDuration: number;
@@ -258,6 +325,9 @@ export interface SyncAuditReport {
   slideRangeIssues: string[];
   timeIssues: string[];
   schemaIssues: string[];
+  consistencyIssues?: string[];
+  potentialMismatches?: string[];
+  crossArtifactChecks?: CrossArtifactCheckResult[];
 }
 
 export type AuditTopicRelevanceLevel = 'UTAMA (Primary Theme)' | 'PENDUKUNG (Secondary)';
@@ -323,86 +393,170 @@ export interface AuditSfiGapRecommendation {
   suggested_addition: string;
 }
 
+export interface SourceEvidenceProvenance {
+  filename?: string;
+  page?: number | string;
+  section?: string;
+  quote?: string;
+}
+
+export interface SourceExtractionItem {
+  value: string;
+  provenance?: SourceEvidenceProvenance[];
+}
+
+export interface SourceExtractionSummary {
+  document_title?: string;
+  subject?: string;
+  grade_level?: string;
+  learning_phase?: string;
+  topic?: string;
+  explicit_objectives: string[];
+  student_activities: string[];
+  instructions: string[];
+  questions: string[];
+  tools_and_materials: string[];
+  expected_student_products: string[];
+  assessment_criteria: string[];
+  estimated_duration_minutes?: number;
+  evidence_locations?: SourceEvidenceProvenance[];
+}
+
+export type PedagogicalElementKey =
+  | 'learning_context'
+  | 'key_concepts'
+  | 'learning_objectives'
+  | 'learning_outcomes'
+  | 'real_world_application'
+  | 'prerequisite_knowledge'
+  | 'teacher_preparation'
+  | 'required_tools_and_materials'
+  | 'introduction_activities'
+  | 'development_activities'
+  | 'conclusion_activities'
+  | 'teacher_facilitation_instructions'
+  | 'student_activity_descriptions'
+  | 'guiding_questions'
+  | 'assessment_strategy'
+  | 'assessment_rubric'
+  | 'reflection_questions'
+  | 'social_emotional_learning_opportunities'
+  | 'relevant_intel_sfi_mindset'
+  | 'relevant_intel_sfi_skillset';
+
+export const PEDAGOGICAL_RECONSTRUCTION_ELEMENTS: {
+  key: PedagogicalElementKey;
+  label: string;
+}[] = [
+  { key: 'learning_context', label: '1. Konteks Pembelajaran' },
+  { key: 'key_concepts', label: '2. Konsep Kunci' },
+  { key: 'learning_objectives', label: '3. Tujuan Pembelajaran' },
+  { key: 'learning_outcomes', label: '4. Hasil Pembelajaran' },
+  { key: 'real_world_application', label: '5. Aplikasi Dunia Nyata' },
+  { key: 'prerequisite_knowledge', label: '6. Pengetahuan Prasyarat' },
+  { key: 'teacher_preparation', label: '7. Persiapan Guru' },
+  { key: 'required_tools_and_materials', label: '8. Alat & Bahan yang Dibutuhkan' },
+  { key: 'introduction_activities', label: '9. Aktivitas Pendahuluan' },
+  { key: 'development_activities', label: '10. Aktivitas Pengembangan' },
+  { key: 'conclusion_activities', label: '11. Aktivitas Kesimpulan' },
+  { key: 'teacher_facilitation_instructions', label: '12. Instruksi Fasilitasi Guru' },
+  { key: 'student_activity_descriptions', label: '13. Deskripsi Aktivitas Siswa' },
+  { key: 'guiding_questions', label: '14. Pertanyaan Pemantik' },
+  { key: 'assessment_strategy', label: '15. Strategi Asesmen' },
+  { key: 'assessment_rubric', label: '16. Rubrik Penilaian' },
+  { key: 'reflection_questions', label: '17. Pertanyaan Refleksi' },
+  { key: 'social_emotional_learning_opportunities', label: '18. Peluang Pembelajaran Sosial-Emosional (SEL)' },
+  { key: 'relevant_intel_sfi_mindset', label: '19. Pola Pikir (Mindset) Intel SFI Relevan' },
+  { key: 'relevant_intel_sfi_skillset', label: '20. Keterampilan (Skillset) Intel SFI Relevan' },
+];
+
+export const READINESS_SCORE_LABEL = 'Skor Kesiapan Dokumen untuk Rekonstruksi';
+
+export interface ReadinessScoreCriterion {
+  id: string;
+  label: string;
+  earned_points: number;
+  max_points: number;
+  detail: string;
+}
+
+export interface ReadinessScoreBreakdown {
+  label: string;
+  total_score: number;
+  criteria: ReadinessScoreCriterion[];
+}
+
+export type AuditFindingCategory =
+  | 'CONTRADICTION'
+  | 'POTENTIAL_MISMATCH'
+  | 'MISSING_INFORMATION';
+
+export interface AuditConsistencyFinding {
+  category: AuditFindingCategory;
+  message: string;
+  source_basis: string;
+}
+
+export interface StructuredAuditLayers {
+  source_evidence: Array<{
+    label: string;
+    content: string;
+    provenance?: SourceEvidenceProvenance[];
+  }>;
+  ai_interpretation: Array<{
+    label: string;
+    content: string;
+  }>;
+  missing_information: Array<{
+    label: string;
+    reason: string;
+  }>;
+  recommendations: Array<{
+    category: string;
+    detail: string;
+  }>;
+  curriculum_alignment_status: 'TERSEDIA' | 'BELUM_TERSEDIA_OPSIONAL';
+  contradiction_warnings: string[];
+  audit_findings?: AuditConsistencyFinding[];
+}
+
 export interface SfiDocumentAuditResult {
   input_source_analysis: InputSourceAnalysis;
   readiness_score: number;
+  readiness_score_label?: string;
+  readiness_breakdown?: ReadinessScoreBreakdown;
   detected_title: string;
   detected_duration_minutes: number;
   category_recommendations: AuditCategoryRecommendations;
   content_structure_audit: AuditContentStructureItem[];
   sfi_gap_recommendations: AuditSfiGapRecommendation[];
+  source_extraction?: SourceExtractionSummary;
+  pedagogical_reconstruction?: PedagogicalReconstructionElement[];
+  curriculum_alignment?: IndonesianCurriculumAlignment;
+  structured_audit_layers?: StructuredAuditLayers;
 }
 
-export const SFI_AGE_GROUPS: { value: AgeGroup; hex: string; shortLabel: string; pedagogyNote: string }[] = [
-  {
-    value: 'Usia 05–10',
-    hex: '#00A3E0',
-    shortLabel: 'Usia 5 - 10',
-    pedagogyNote: 'Bahasa ramah anak, cerita interaktif, sketsa gambar (DRAWING_SKETCH_BOX) & petunjuk usia (age_hint).',
-  },
-  {
-    value: 'Usia 10–14',
-    hex: '#0068B5',
-    shortLabel: 'Usia 10 - 14',
-    pedagogyNote: 'Semi-formal, pencatatan eksperimen terstruktur (OBSERVATION_TABLE) & diagram alur (FLOWCHART_DIAGRAM).',
-  },
-  {
-    value: 'Usia 14–19',
-    hex: '#004A86',
-    shortLabel: 'Usia 14 - 19',
-    pedagogyNote: 'Akademis & teknis, lab kode/parameter (CODE_OR_PARAMETER_LAB), analisis edge cases & refleksi etika/privasi.',
-  },
-];
+export const SFI_AGE_GROUPS: { value: AgeGroup; hex: string; shortLabel: string; pedagogyNote: string }[] =
+  INTERNAL_AGE_GROUPS.map(({ value, hex, shortLabel, pedagogyNote }) => ({
+    value,
+    hex,
+    shortLabel,
+    pedagogyNote,
+  }));
 
 export const SFI_TOPICS: {
   name: TopicName;
   hex: string;
   icon_key: IconKey;
   defaultSubSkill: string;
-}[] = [
-  {
-    name: 'Pemikiran Komputasional',
-    hex: '#5289A7',
-    icon_key: 'ICON_CT',
-    defaultSubSkill: 'Algoritma',
-  },
-  {
-    name: 'Sains Data',
-    hex: '#1E35B8',
-    icon_key: 'ICON_DS',
-    defaultSubSkill: 'Analisis & Visualisasi Data',
-  },
-  {
-    name: 'Perancangan Desain',
-    hex: '#E96A1E',
-    icon_key: 'ICON_DT',
-    defaultSubSkill: 'Empati & Prototipe',
-  },
-  {
-    name: 'AI & Pembelajaran Mesin',
-    hex: '#F25461',
-    icon_key: 'ICON_AI',
-    defaultSubSkill: 'Klasifikasi & Evaluasi Model',
-  },
-  {
-    name: 'Pemrograman dan Coding',
-    hex: '#7FA84B',
-    icon_key: 'ICON_CODE',
-    defaultSubSkill: 'Pemecahan Masalah',
-  },
-  {
-    name: 'Simulasi & Pemodelan',
-    hex: '#26C1F3',
-    icon_key: 'ICON_SIM',
-    defaultSubSkill: 'Pemodelan Sistem Dinamis',
-  },
-];
+}[] = INTERNAL_SFI_TOPICS.map(({ name, hex, icon_key, defaultSubSkill }) => ({
+  name,
+  hex,
+  icon_key,
+  defaultSubSkill,
+}));
 
-export const SFI_SUBJECT_AREAS: { value: SubjectArea; hex: string }[] = [
-  { value: 'Sains, Teknologi, Rekayasa, Matematika (STEM)', hex: '#00B5F1' },
-  { value: 'Manusia', hex: '#00B5F1' },
-  { value: 'Seni Bahasa', hex: '#00B5F1' },
-];
+export const SFI_SUBJECT_AREAS: { value: SubjectArea; hex: string }[] = INTERNAL_SUBJECT_AREAS;
 
 export const SFI_SUBJECT_BADGE_HEX = '#00B5F1';
 
@@ -424,81 +578,119 @@ export function parseSlideRangeBounds(rangeStr: string): { start: number; end: n
 }
 
 export function computeSyncAudit(pkg: SfiModulePackageV2): SyncAuditReport {
-  const slideRangeIssues: string[] = [];
-  const timeIssues: string[] = [];
-  const schemaIssues: string[] = [];
+  return validateModuleConsistency(pkg);
+}
 
-  if (pkg.schema_version !== '2.0-SFI-COMPLETE') {
-    schemaIssues.push('schema_version harus bernilai "2.0-SFI-COMPLETE".');
-  }
+export function getArtifactReadiness(pkg: SfiModulePackageV2): {
+  educatorGuide: ArtifactReadinessStatus;
+  teacherDeck: ArtifactReadinessStatus;
+  studentWorksheet: ArtifactReadinessStatus;
+  workingFiles: ArtifactReadinessStatus;
+} {
+  const scope = pkg.generation_scope;
+  const educatorGuide: ArtifactReadinessStatus =
+    scope?.educator_guide_status ??
+    (scope ? (scope.educator_guide_ready ? 'READY' : 'NOT_GENERATED') : pkg.cover_summary && pkg.section_1_overview?.length ? 'READY' : 'NOT_GENERATED');
 
-  const slideNumbers = new Set(pkg.teacher_deck_slides.map((s) => s.slide_number));
-  const totalSlides = pkg.teacher_deck_slides.length;
+  const teacherDeck: ArtifactReadinessStatus =
+    scope?.teacher_deck_status ??
+    (scope ? (scope.teacher_deck_ready ? 'READY' : 'NOT_GENERATED') : (pkg.teacher_deck_slides?.length ?? 0) > 0 ? 'READY' : 'NOT_GENERATED');
 
-  if (totalSlides === 0) {
-    slideRangeIssues.push('teacher_deck_slides kosong.');
-  }
+  const studentWorksheet: ArtifactReadinessStatus =
+    scope?.student_worksheet_status ??
+    (scope ? (scope.student_worksheet_ready ? 'READY' : 'NOT_GENERATED') : (pkg.student_worksheet?.tasks?.length ?? 0) > 0 ? 'READY' : 'NOT_GENERATED');
 
-  for (const ov of pkg.section_1_overview) {
-    const bounds = parseSlideRangeBounds(ov.slide_range);
-    if (!bounds) {
-      slideRangeIssues.push(`Rentang slide pada fase ${ov.phase} tidak valid: "${ov.slide_range}".`);
-    } else {
-      for (let n = bounds.start; n <= bounds.end; n++) {
-        if (!slideNumbers.has(n)) {
-          slideRangeIssues.push(`Fase ${ov.phase} merujuk Slide ${n} yang tidak ditemukan di Teacher Deck.`);
-          break;
-        }
-      }
-    }
-  }
-
-  for (const task of pkg.student_worksheet.tasks) {
-    const bounds = parseSlideRangeBounds(task.linked_slide_range);
-    if (!bounds) {
-      slideRangeIssues.push(`Tugas #${task.task_number} memiliki linked_slide_range tidak valid: "${task.linked_slide_range}".`);
-    } else {
-      for (let n = bounds.start; n <= bounds.end; n++) {
-        if (!slideNumbers.has(n)) {
-          slideRangeIssues.push(`Tugas #${task.task_number} merujuk Slide ${n} yang tidak ditemukan di Teacher Deck.`);
-          break;
-        }
-      }
-    }
-  }
-
-  const introMin = pkg.section_1_overview.find((x) => x.phase === 'Perkenalan')?.duration_minutes ?? 0;
-  const devMin = pkg.section_1_overview.find((x) => x.phase === 'Pengembangan')?.duration_minutes ?? 0;
-  const concMin = pkg.section_1_overview.find((x) => x.phase === 'Kesimpulan')?.duration_minutes ?? 0;
-  const sum = introMin + devMin + concMin;
-  const expected = pkg.metadata.total_duration_minutes || sum || 1;
-
-  if (Math.abs(sum - expected) > 5) {
-    timeIssues.push(`Total durasi fase (${sum} menit) berbeda dengan target total durasi (${expected} menit).`);
-  }
-
-  const introPct = Math.round((introMin / (sum || 1)) * 100);
-  const devPct = Math.round((devMin / (sum || 1)) * 100);
-  const conclusionPct = Math.round((concMin / (sum || 1)) * 100);
-
-  if (introPct < 10 || introPct > 35) {
-    timeIssues.push(`Proporsi Perkenalan (${introPct}%) berada jauh dari panduan baku ~20%.`);
-  }
-  if (devPct < 55 || devPct > 82) {
-    timeIssues.push(`Proporsi Pengembangan (${devPct}%) berada jauh dari panduan baku ~70%.`);
-  }
-  if (conclusionPct < 5 || conclusionPct > 22) {
-    timeIssues.push(`Proporsi Kesimpulan (${conclusionPct}%) berada jauh dari panduan baku ~10%.`);
-  }
+  const workingFiles: ArtifactReadinessStatus =
+    scope?.working_files_status ??
+    (scope ? (scope.working_files_ready ? 'READY' : 'NOT_GENERATED') : (pkg.working_files_bundle?.length ?? 0) > 0 ? 'READY' : 'NOT_GENERATED');
 
   return {
-    isValid: slideRangeIssues.length === 0 && timeIssues.length === 0 && schemaIssues.length === 0,
-    totalSlides,
-    overviewDurationSum: sum,
-    expectedDuration: expected,
-    timeSplit: { introPct, devPct, conclusionPct },
-    slideRangeIssues,
-    timeIssues,
-    schemaIssues,
+    educatorGuide,
+    teacherDeck,
+    studentWorksheet,
+    workingFiles,
+  };
+}
+
+export function createMinimalStudentWorksheetSkeleton(
+  ageGroup: AgeGroup,
+  estimatedMinutes: number
+): SfiStudentWorksheet {
+  return {
+    age_adaptation_level: ageGroup,
+    estimated_minutes: Math.max(15, Math.min(180, Math.round(estimatedMinutes * 0.6) || 45)),
+    mission_story: 'Student Worksheet belum di-generate (status: NOT_GENERATED). Klik "Buat Student Worksheet" untuk menyusun LKPD adaptif.',
+    mission_goal: 'Menunggu proses generate Stage 3 on-demand.',
+    tasks: [],
+    challenge_lab: {
+      problem_statement: 'Belum di-generate.',
+      constraints: [],
+      design_prompts: [],
+    },
+    reflection: {
+      reflection_questions: [],
+      skill_checklist: [],
+    },
+  };
+}
+
+/**
+ * Normalizes a legacy or partial SfiModulePackageV2 so archived modules
+ * (including SAMPLE_PLANT_FOOD_MODULE and older localStorage entries)
+ * remain 100% compatible with new optional fields and generation_scope.
+ */
+export function normalizeSfiPackageV2(raw: SfiModulePackageV2): SfiModulePackageV2 {
+  const slides = Array.isArray(raw.teacher_deck_slides) ? raw.teacher_deck_slides : [];
+  const tasks = Array.isArray(raw.student_worksheet?.tasks) ? raw.student_worksheet.tasks : [];
+  const workingFiles = Array.isArray(raw.working_files_bundle) ? raw.working_files_bundle : [];
+
+  const educatorReady = raw.generation_scope?.educator_guide_ready ?? Boolean(raw.cover_summary && raw.section_1_overview?.length);
+  const deckReady = raw.generation_scope?.teacher_deck_ready ?? slides.length > 0;
+  const worksheetReady = raw.generation_scope?.student_worksheet_ready ?? tasks.length > 0;
+  const wfReady = raw.generation_scope?.working_files_ready ?? workingFiles.length > 0;
+
+  const defaultScope: ModuleGenerationScope = {
+    educator_guide_ready: educatorReady,
+    teacher_deck_ready: deckReady,
+    student_worksheet_ready: worksheetReady,
+    working_files_ready: wfReady,
+    educator_guide_status: educatorReady ? 'READY' : 'NOT_GENERATED',
+    teacher_deck_status: deckReady ? 'READY' : 'NOT_GENERATED',
+    student_worksheet_status: worksheetReady ? 'READY' : 'NOT_GENERATED',
+    working_files_status: wfReady ? 'READY' : 'NOT_GENERATED',
+    source_type: raw.generation_scope?.source_type,
+  };
+
+  return {
+    ...raw,
+    schema_version: '2.0-SFI-COMPLETE',
+    teacher_deck_slides: slides,
+    working_files_bundle: workingFiles,
+    generation_scope: raw.generation_scope
+      ? { ...defaultScope, ...raw.generation_scope }
+      : defaultScope,
+  };
+}
+
+/**
+ * Safely normalizes an ArchivedModule loaded from localStorage or imported JSON.
+ * Returns null if the entry is structurally unusable.
+ */
+export function normalizeArchivedModule(raw: unknown): ArchivedModule | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<ArchivedModule>;
+  if (!candidate.data || typeof candidate.data !== 'object') return null;
+  if (!candidate.data.metadata || !candidate.data.cover_summary) return null;
+
+  return {
+    id: typeof candidate.id === 'string' && candidate.id ? candidate.id : `sfi_${Date.now()}`,
+    savedAt: typeof candidate.savedAt === 'string' && candidate.savedAt ? candidate.savedAt : new Date().toISOString(),
+    data: normalizeSfiPackageV2(candidate.data),
+    media: candidate.media && typeof candidate.media === 'object'
+      ? {
+          coverImage: candidate.media.coverImage,
+          slideImages: candidate.media.slideImages ?? {},
+        }
+      : { slideImages: {} },
   };
 }

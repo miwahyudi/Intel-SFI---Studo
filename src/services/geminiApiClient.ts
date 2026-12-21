@@ -1,10 +1,24 @@
 import { fetchJsonSafe } from './httpClient';
+import { finalizeAuditResultDeterministic } from './auditEngine';
 import type {
+  IndonesianCurriculumAlignment,
+  InputSourceAnalysis,
+  PedagogicalReconstructionElement,
   SfiDocumentAuditResult,
+  SourceExtractionSummary,
   Stage1Payload,
   Stage2Payload,
   Stage3Payload,
 } from '../types/sfi';
+
+export interface Stage1AuditContext {
+  input_source_analysis?: InputSourceAnalysis;
+  source_extraction?: SourceExtractionSummary;
+  pedagogical_reconstruction?: PedagogicalReconstructionElement[];
+  confirmed_gaps?: Array<{ category: string; content: string }>;
+  educator_notes?: string;
+  curriculum_alignment?: IndonesianCurriculumAlignment;
+}
 
 const GEMINI_API_KEY_STORAGE_KEY = 'intel_sfi_gemini_api_key';
 const PRIMARY_MODEL = 'gemini-2.5-flash';
@@ -256,6 +270,90 @@ const DOCUMENT_AUDIT_JSON_SCHEMA = {
           },
           missing_or_weak_info: { type: 'STRING' },
           suggested_addition: { type: 'STRING' },
+        },
+      },
+    },
+    source_extraction: {
+      type: 'OBJECT',
+      properties: {
+        document_title: { type: 'STRING' },
+        subject: { type: 'STRING' },
+        grade_level: { type: 'STRING' },
+        learning_phase: { type: 'STRING' },
+        topic: { type: 'STRING' },
+        explicit_objectives: { type: 'ARRAY', items: { type: 'STRING' } },
+        student_activities: { type: 'ARRAY', items: { type: 'STRING' } },
+        instructions: { type: 'ARRAY', items: { type: 'STRING' } },
+        questions: { type: 'ARRAY', items: { type: 'STRING' } },
+        tools_and_materials: { type: 'ARRAY', items: { type: 'STRING' } },
+        expected_student_products: { type: 'ARRAY', items: { type: 'STRING' } },
+        assessment_criteria: { type: 'ARRAY', items: { type: 'STRING' } },
+        estimated_duration_minutes: { type: 'INTEGER' },
+        evidence_locations: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              filename: { type: 'STRING' },
+              page: { type: 'STRING' },
+              section: { type: 'STRING' },
+              quote: { type: 'STRING' },
+            },
+          },
+        },
+      },
+    },
+    pedagogical_reconstruction: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['element_key', 'element_label', 'status'],
+        properties: {
+          element_key: {
+            type: 'STRING',
+            enum: [
+              'learning_context',
+              'key_concepts',
+              'learning_objectives',
+              'learning_outcomes',
+              'real_world_application',
+              'prerequisite_knowledge',
+              'teacher_preparation',
+              'required_tools_and_materials',
+              'introduction_activities',
+              'development_activities',
+              'conclusion_activities',
+              'teacher_facilitation_instructions',
+              'student_activity_descriptions',
+              'guiding_questions',
+              'assessment_strategy',
+              'assessment_rubric',
+              'reflection_questions',
+              'social_emotional_learning_opportunities',
+              'relevant_intel_sfi_mindset',
+              'relevant_intel_sfi_skillset',
+            ],
+          },
+          element_label: { type: 'STRING' },
+          status: {
+            type: 'STRING',
+            enum: ['DITEMUKAN_DI_SUMBER', 'DIREKONSTRUKSI_AGENT', 'PERLU_DILENGKAPI'],
+          },
+          source_evidence: { type: 'STRING' },
+          provenance: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                filename: { type: 'STRING' },
+                page: { type: 'STRING' },
+                section: { type: 'STRING' },
+                quote: { type: 'STRING' },
+              },
+            },
+          },
+          reconstructed_content: { type: 'STRING' },
+          missing_note: { type: 'STRING' },
         },
       },
     },
@@ -657,10 +755,12 @@ function buildAuthHeaders(): Record<string, string> {
 
 export async function runAuditMaterialAi(
   rawText: string,
-  onStatus?: (msg: string) => void
+  onStatus?: (msg: string) => void,
+  sourceFileName?: string
 ): Promise<SfiDocumentAuditResult> {
   const status = await probeBackendGeminiStatus();
   const cleanRawText = rawText.trim().slice(0, MAX_SOURCE_TEXT_CHARS);
+  const cleanFileName = (sourceFileName || '').trim().slice(0, 160);
 
   if (status.hasBackend) {
     return fetchJsonSafe<SfiDocumentAuditResult>(
@@ -668,7 +768,7 @@ export async function runAuditMaterialAi(
       {
         method: 'POST',
         headers: buildAuthHeaders(),
-        body: JSON.stringify({ rawText: cleanRawText }),
+        body: JSON.stringify({ rawText: cleanRawText, sourceFileName: cleanFileName }),
       },
       { maxRetries: 2, onStatus }
     );
@@ -682,7 +782,9 @@ export async function runAuditMaterialAi(
   }
 
   const prompt = `TUGAS AGENT AI CURRICULUM REVERSE-ENGINEER & AUDIT DOKUMEN (schema_step0_agent_audit.json).
-Analisislah materi mentah berikut dari sudut pandang aslinya (RPP Guru, Worksheet Siswa/LKPD, Bahan Ajar/Artikel, atau Ide Mentah), lalu susun input_source_analysis, readiness_score (0-100), detected_title, detected_duration_minutes (default 120), category_recommendations, content_structure_audit (6 unsur wajib dengan status DITEMUKAN_DI_SUMBER / DIREKONSTRUKSI_AGENT / PERLU_DILENGKAPI), dan 3-5 sfi_gap_recommendations.
+Analisislah materi mentah berikut dari sudut pandang aslinya (RPP Guru, Worksheet Siswa/LKPD, Presentasi Slide, Bahan Ajar/Artikel, atau Ide Mentah).${cleanFileName ? ` Nama berkas: ${cleanFileName}.` : ''}
+ATURAN ANTI-FABRIKASI: Jangan mengarang referensi CP, tautan software, atau bukti yang tidak ada di sumber. Jika input berupa presentasi ([Slide N]), bedakan materi, tujuan, aktivitas, pertanyaan, dan instruksi (jangan menganggap seluruh isi slide sebagai aktivitas), dan simpan nomor slide di provenance. Tandai kekurangan sebagai PERLU_DILENGKAPI.
+Susun input_source_analysis, readiness_score (0-100), detected_title, detected_duration_minutes (gunakan durasi eksplisit dari sumber jika ada, default 120 jika tidak tertulis), category_recommendations, content_structure_audit (6 unsur wajib), 3-5 sfi_gap_recommendations, source_extraction (dengan evidence_locations), dan 20 elemen pedagogical_reconstruction.
 
 MATERI MENTAH SUMBER:
 ${cleanRawText}`;
@@ -695,11 +797,10 @@ ${cleanRawText}`;
     onStatus,
   });
 
-  parsed.readiness_score = Math.max(0, Math.min(100, Math.round(Number(parsed.readiness_score) || 65)));
   const rawDur = Number(parsed.detected_duration_minutes);
   parsed.detected_duration_minutes =
     Number.isFinite(rawDur) && rawDur >= 30 && rawDur <= 360 ? Math.round(rawDur) : 120;
-  return parsed;
+  return finalizeAuditResultDeterministic(parsed, cleanRawText);
 }
 
 export async function runStage1GenerateAi(
@@ -713,6 +814,7 @@ export async function runStage1GenerateAi(
     totalDurationMinutes: number;
     revisionInstruction?: string;
     existingStage1?: unknown;
+    auditContext?: Stage1AuditContext;
   },
   onStatus?: (msg: string) => void
 ): Promise<Stage1Payload> {
@@ -761,8 +863,11 @@ export async function runStage1GenerateAi(
 - Rumpun: ${payload.subjectArea} | Mata Pelajaran: ${JSON.stringify(parsedSubjects)}
 - Total Durasi: ${duration} menit (Perkenalan ${introMin}m Slide 1 - 4, Pengembangan ${devMin}m Slide 5 - 11, Kesimpulan ${concMin}m Slide 12 - 14).
 ${payload.revisionInstruction ? `INSTRUKSI REVISI: ${payload.revisionInstruction}\n` : ''}
-MATERI SUMBER:
-${payload.rawText.trim().slice(0, MAX_SOURCE_TEXT_CHARS)}`;
+${
+  payload.auditContext
+    ? `HASIL EKSTRAKSI & REKONSTRUKSI AUDIT (GUNAKAN LANGSUNG TANPA MENGULANG ANALISIS DOKUMEN MENTAH):\n${JSON.stringify(payload.auditContext).slice(0, 18000)}`
+    : `MATERI SUMBER:\n${payload.rawText.trim().slice(0, MAX_SOURCE_TEXT_CHARS)}`
+}`;
 
   const parsed = await callDirectGeminiRest<Stage1Payload>({
     apiKey: clientKey,
@@ -786,6 +891,12 @@ ${payload.rawText.trim().slice(0, MAX_SOURCE_TEXT_CHARS)}`;
       subject_badge_hex: '#00B5F1',
     },
   };
+  if (payload.auditContext?.pedagogical_reconstruction) {
+    parsed.pedagogical_reconstruction = payload.auditContext.pedagogical_reconstruction;
+  }
+  if (payload.auditContext?.curriculum_alignment) {
+    parsed.curriculum_alignment = payload.auditContext.curriculum_alignment;
+  }
   return parsed;
 }
 
@@ -875,13 +986,18 @@ export async function runStage3GenerateAi(
     throw err;
   }
 
-  const slideIndexMap = payload.teacher_deck_slides
-    .map((s) => `Slide ${s.slide_number} [${s.phase}]: ${s.slide_title}`)
-    .join('\n');
+  const slideIndexMap =
+    payload.teacher_deck_slides.length > 0
+      ? payload.teacher_deck_slides
+          .map((s) => `Slide ${s.slide_number} [${s.phase}]: ${s.slide_title}`)
+          .join('\n')
+      : payload.stage1.section_1_overview
+          .map((o) => `${o.slide_range} [${o.phase}]: ${o.activity_highlights.join('; ')}`)
+          .join('\n');
 
   const prompt = `TUGAS TAHAP 3 — GENERATE ADAPTIVE STUDENT WORKSHEET (${payload.stage1.metadata.age_group}) & WORKING FILES BUNDLE (3 file nyata: PYTHON_SCRIPT/JUPYTER_NOTEBOOK_JSON, CSV_DATASET, MARKDOWN_GUIDE).
 Judul: ${payload.stage1.metadata.title}
-DAFTAR SLIDE:
+REFERENSI SLIDE / FASE:
 ${slideIndexMap}
 ${payload.revisionInstruction ? `INSTRUKSI REVISI: ${payload.revisionInstruction}\n` : ''}
 MATERI SUMBER:

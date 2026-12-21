@@ -18,6 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createMinimalStudentWorksheetSkeleton,
+  normalizeArchivedModule,
+  normalizeSfiPackageV2,
   type ArchivedModule,
   type GeneratorInputConfig,
   type SfiDocumentAuditResult,
@@ -76,7 +79,12 @@ function loadInitialArchives(): ArchivedModule[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        const normalized = parsed
+          .map((item) => normalizeArchivedModule(item))
+          .filter((item): item is ArchivedModule => item !== null);
+        if (normalized.length > 0) {
+          return normalized;
+        }
       }
     }
   } catch {
@@ -86,7 +94,7 @@ function loadInitialArchives(): ArchivedModule[] {
     {
       id: 'sample-plant-food-v2',
       savedAt: new Date().toISOString(),
-      data: SAMPLE_PLANT_FOOD_MODULE,
+      data: normalizeSfiPackageV2(SAMPLE_PLANT_FOOD_MODULE),
       media: { slideImages: {} },
     },
   ];
@@ -300,7 +308,11 @@ export default function App() {
     );
 
     try {
-      const result = await runAuditMaterialAi(safeRawText, (msg) => setAuditStatusMessage(msg));
+      const result = await runAuditMaterialAi(
+        safeRawText,
+        (msg) => setAuditStatusMessage(msg),
+        config.uploadedFileName
+      );
       setAuditResult(result);
       const gaps = result.sfi_gap_recommendations ?? [];
       setEditedGapAdditions(gaps.map((g) => g.suggested_addition));
@@ -388,11 +400,44 @@ export default function App() {
     return sections.join('\n\n').slice(0, MAX_EXTRACTED_TEXT_CHARS);
   };
 
-  // Page 2 -> Page 3: 3-Stage Chained Pipeline via Gemini API Structured Outputs
-  const handleGenerateFullPackage = async (overrideConfig?: GeneratorInputConfig) => {
+  const buildStage1AuditContext = (activeConfig: GeneratorInputConfig) => {
+    if (!auditResult && !educatorNotes.trim() && !activeConfig.curriculumAlignment) {
+      return undefined;
+    }
+    const confirmedGaps = auditResult
+      ? [...selectedGapIndexes]
+          .sort((a, b) => a - b)
+          .map((idx): { category: string; content: string } | null => {
+            const gap = auditResult.sfi_gap_recommendations[idx];
+            const content = (editedGapAdditions[idx] ?? gap?.suggested_addition ?? '').trim();
+            return gap && content ? { category: gap.category, content } : null;
+          })
+          .filter((x): x is { category: string; content: string } => x !== null)
+      : undefined;
+
+    return {
+      input_source_analysis: auditResult?.input_source_analysis,
+      source_extraction: auditResult?.source_extraction,
+      pedagogical_reconstruction: auditResult?.pedagogical_reconstruction,
+      confirmed_gaps: confirmedGaps,
+      educator_notes: educatorNotes.trim() || undefined,
+      curriculum_alignment: activeConfig.curriculumAlignment ?? auditResult?.curriculum_alignment,
+    };
+  };
+
+  // Page 2 -> Page 3: Stage 1 Primary Educator Guide (1 AI call, reusing Audit) or Full 3-Stage Pipeline
+  const handleGenerateFullPackage = async (
+    overrideConfig?: GeneratorInputConfig,
+    options?: { educatorGuideOnly?: boolean }
+  ) => {
     const activeConfig = overrideConfig ?? config;
-    const combinedRawText = composeCombinedMaterialForStep2(activeConfig);
-    if (!combinedRawText) {
+    const educatorGuideOnly = options?.educatorGuideOnly ?? false;
+    const auditContext = buildStage1AuditContext(activeConfig);
+    const combinedRawText = auditContext
+      ? ''
+      : composeCombinedMaterialForStep2(activeConfig);
+
+    if (!auditContext && !combinedRawText) {
       setProgress({
         active: false,
         currentStage: 0,
@@ -411,13 +456,17 @@ export default function App() {
       currentStage: 1,
       completedStages: [],
       statusMessage:
-        'Tahap 1: Menyusun Panduan Pendidik A4 (Metadata, Ringkasan Pelajaran, Persiapan, Panduan Kegiatan, Pemecahan Masalah & Rubrik)...',
+        'Tahap 1: Menyusun Panduan Pendidik A4 (memanfaatkan hasil Audit tanpa analisis ulang)...',
       error: undefined,
     });
 
+    let stage1: Stage1Payload;
+    let stage1SavedPkg: SfiModulePackageV2;
+    const freshMedia: SlideMediaMap = { slideImages: {} };
+
     try {
-      // STAGE 1: Educator Guide
-      const stage1 = await runStage1GenerateAi(
+      // STAGE 1: Educator Guide (1 AI Call)
+      stage1 = await runStage1GenerateAi(
         {
           rawText: combinedRawText,
           moduleTitle: activeConfig.moduleTitle,
@@ -426,6 +475,7 @@ export default function App() {
           subjectArea: activeConfig.subjectArea,
           specificSubjects: activeConfig.specificSubjects,
           totalDurationMinutes: activeConfig.totalDurationMinutes,
+          auditContext,
         },
         (msg) =>
           setProgress((prev) => ({
@@ -434,7 +484,66 @@ export default function App() {
           }))
       );
 
-      // STAGE 2: Teacher Deck Slides synchronized 1:1 with Stage 1
+      stage1SavedPkg = normalizeSfiPackageV2({
+        ...stage1,
+        teacher_deck_slides: [],
+        student_worksheet: createMinimalStudentWorksheetSkeleton(
+          activeConfig.ageGroup,
+          activeConfig.totalDurationMinutes
+        ),
+        working_files_bundle: [],
+        generation_scope: {
+          educator_guide_ready: true,
+          teacher_deck_ready: false,
+          student_worksheet_ready: false,
+          working_files_ready: false,
+          educator_guide_status: 'READY',
+          teacher_deck_status: 'NOT_GENERATED',
+          student_worksheet_status: 'NOT_GENERATED',
+          working_files_status: 'NOT_GENERATED',
+          source_type: auditResult?.input_source_analysis?.detected_source_type,
+        },
+      });
+
+      // Commit Stage 1 immediately so Stage 2/3 failures NEVER erase Educator Guide
+      setPkg(stage1SavedPkg);
+      setMedia(freshMedia);
+      setActiveSlideIndex(0);
+      setActiveTab('educator');
+      upsertActiveArchive(stage1SavedPkg, freshMedia, true);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Terjadi galat saat membuat Panduan Pendidik (Tahap 1).';
+      setProgress((prev) => ({
+        ...prev,
+        active: false,
+        error: message,
+      }));
+      if (isGeminiKeyErrorMessage(message)) {
+        setPendingAiTrigger('generate');
+        setMissingGeminiKeyPrompt(message);
+        setIsGoogleSettingsOpen(true);
+      }
+      return;
+    }
+
+    if (educatorGuideOnly) {
+      setProgress({
+        active: false,
+        currentStage: 1,
+        completedStages: [1],
+        statusMessage: `Panduan Pendidik "${stage1SavedPkg.metadata.title}" selesai dibuat (Teacher Deck & LKPD berstatus NOT_GENERATED, siap dibuat on-demand).`,
+      });
+      showToast(`Panduan Pendidik "${stage1SavedPkg.metadata.title}" siap!`);
+      navigateToPage('WORKSPACE');
+      return;
+    }
+
+    const fallbackRawForSecondary = composeCombinedMaterialForStep2(activeConfig);
+
+    // STAGE 2 (On-demand / Full bundle): Teacher Deck Slides synchronized 1:1 with Stage 1
+    let currentPkg = stage1SavedPkg;
+    try {
       setProgress({
         active: true,
         currentStage: 2,
@@ -446,7 +555,7 @@ export default function App() {
       const stage2 = await runStage2GenerateAi(
         {
           stage1,
-          rawText: combinedRawText,
+          rawText: fallbackRawForSecondary,
         },
         (msg) =>
           setProgress((prev) => ({
@@ -454,6 +563,18 @@ export default function App() {
             statusMessage: `Tahap 2: ${msg}`,
           }))
       );
+
+      currentPkg = normalizeSfiPackageV2({
+        ...currentPkg,
+        teacher_deck_slides: stage2.teacher_deck_slides,
+        generation_scope: {
+          ...currentPkg.generation_scope!,
+          teacher_deck_ready: true,
+          teacher_deck_status: 'READY',
+        },
+      });
+      setPkg(currentPkg);
+      upsertActiveArchive(currentPkg, freshMedia, false);
 
       // STAGE 3: Adaptive Student Worksheet & Working Files Bundle
       setProgress({
@@ -467,7 +588,7 @@ export default function App() {
         {
           stage1,
           teacher_deck_slides: stage2.teacher_deck_slides,
-          rawText: combinedRawText,
+          rawText: fallbackRawForSecondary,
         },
         (msg) =>
           setProgress((prev) => ({
@@ -476,39 +597,44 @@ export default function App() {
           }))
       );
 
-      const fullPackage: SfiModulePackageV2 = {
-        ...stage1,
-        teacher_deck_slides: stage2.teacher_deck_slides,
+      currentPkg = normalizeSfiPackageV2({
+        ...currentPkg,
         student_worksheet: stage3.student_worksheet,
         working_files_bundle: stage3.working_files_bundle,
-      };
+        generation_scope: {
+          ...currentPkg.generation_scope!,
+          student_worksheet_ready: true,
+          working_files_ready: true,
+          student_worksheet_status: 'READY',
+          working_files_status: 'READY',
+        },
+      });
 
-      const freshMedia: SlideMediaMap = { slideImages: {} };
-      setPkg(fullPackage);
-      setMedia(freshMedia);
-      setActiveSlideIndex(0);
-      setActiveTab('educator');
-      upsertActiveArchive(fullPackage, freshMedia, true);
+      setPkg(currentPkg);
+      upsertActiveArchive(currentPkg, freshMedia, false);
 
       setProgress({
         active: false,
         currentStage: 3,
         completedStages: [1, 2, 3],
-        statusMessage: `Paket "${fullPackage.metadata.title}" selesai dibuat dan tersimpan ke Arsip Lokal.`,
+        statusMessage: `Paket "${currentPkg.metadata.title}" selesai dibuat dan tersimpan ke Arsip Lokal.`,
       });
-      showToast(`Modul "${fullPackage.metadata.title}" berhasil dibuat!`);
-      // Otomatis berpindah ke Halaman 3 (Workspace Hasil Modul)
+      showToast(`Modul "${currentPkg.metadata.title}" berhasil dibuat!`);
       navigateToPage('WORKSPACE');
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Terjadi galat saat membuat modul SFI.';
-      setProgress((prev) => ({
-        ...prev,
+        err instanceof Error ? err.message : 'Terjadi galat saat membuat artefak lanjutan.';
+      // Stage 1 is already preserved in pkg & archive!
+      setProgress({
         active: false,
-        error: message,
-      }));
+        currentStage: 1,
+        completedStages: currentPkg.teacher_deck_slides.length > 0 ? [1, 2] : [1],
+        statusMessage: 'Panduan Pendidik (Tahap 1) tersimpan aman.',
+        error: `${message} (Hasil Panduan Pendidik Tahap 1 tetap tersimpan aman.)`,
+      });
+      showToast('Panduan Pendidik tersimpan aman; tahap lanjutan gagal dan dapat diulang on-demand.');
+      navigateToPage('WORKSPACE');
       if (isGeminiKeyErrorMessage(message)) {
-        setPendingAiTrigger('generate');
         setMissingGeminiKeyPrompt(message);
         setIsGoogleSettingsOpen(true);
       }
@@ -587,10 +713,19 @@ export default function App() {
         },
         (msg) => showToast(msg)
       );
-      const nextPkg: SfiModulePackageV2 = {
+      const nextPkg = normalizeSfiPackageV2({
         ...pkg,
         teacher_deck_slides: data.teacher_deck_slides,
-      };
+        generation_scope: {
+          ...pkg.generation_scope!,
+          educator_guide_ready: true,
+          teacher_deck_ready: true,
+          student_worksheet_ready: pkg.generation_scope?.student_worksheet_ready ?? pkg.student_worksheet.tasks.length > 0,
+          working_files_ready: pkg.generation_scope?.working_files_ready ?? pkg.working_files_bundle.length > 0,
+          educator_guide_status: 'READY',
+          teacher_deck_status: 'READY',
+        },
+      });
       setPkg(nextPkg);
       setActiveSlideIndex(0);
       upsertActiveArchive(nextPkg, media, false);
@@ -627,11 +762,21 @@ export default function App() {
         },
         (msg) => showToast(msg)
       );
-      const nextPkg: SfiModulePackageV2 = {
+      const nextPkg = normalizeSfiPackageV2({
         ...pkg,
         student_worksheet: data.student_worksheet,
         working_files_bundle: data.working_files_bundle,
-      };
+        generation_scope: {
+          ...pkg.generation_scope!,
+          educator_guide_ready: true,
+          teacher_deck_ready: pkg.generation_scope?.teacher_deck_ready ?? pkg.teacher_deck_slides.length > 0,
+          student_worksheet_ready: true,
+          working_files_ready: true,
+          educator_guide_status: 'READY',
+          student_worksheet_status: 'READY',
+          working_files_status: 'READY',
+        },
+      });
       setPkg(nextPkg);
       upsertActiveArchive(nextPkg, media, false);
       showToast('LKPD & Working Files (Tahap 3) berhasil diperbarui.');
@@ -1007,7 +1152,13 @@ export default function App() {
         {currentPage === 'AUDIT' && (
           <AuditPage
             config={config}
-            onChangeConfig={setConfig}
+            onChangeConfig={(next) => {
+              if (next.uploadedFileName && next.uploadedFileName !== config.uploadedFileName) {
+                setAuditResult(null);
+                setAuditError(null);
+              }
+              setConfig(next);
+            }}
             auditResult={auditResult}
             isAuditing={isAuditing}
             auditStatusMessage={auditStatusMessage}
@@ -1044,7 +1195,7 @@ export default function App() {
             }}
             onChangeEducatorNotes={setEducatorNotes}
             onBackToAudit={() => navigateToPage('AUDIT')}
-            onGenerate={() => void handleGenerateFullPackage()}
+            onGenerate={(opts) => void handleGenerateFullPackage(undefined, opts)}
             progress={progress}
           />
         )}

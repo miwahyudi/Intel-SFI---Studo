@@ -7,7 +7,18 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { SfiModulePackageV2 } from '../types/sfi';
+import { getArtifactReadiness, type SfiModulePackageV2 } from '../types/sfi';
+import {
+  classifyGoogleOAuthErrorCode,
+  createWorkspaceSessionStore,
+  DEFAULT_CONFIGURED_OAUTH_CLIENT_ID,
+  GOOGLE_CLIENT_ID_STORAGE_KEY,
+  mapGoogleOAuthError,
+  resolveGoogleClientId,
+  validateGoogleClientIdFormat,
+  type GoogleClientIdSource,
+  type ResolvedGoogleClientId,
+} from './googleOAuthConfig';
 import {
   pushEducatorGuideToGoogleDocs,
   pushStudentWorksheetToGoogleDocs,
@@ -20,8 +31,12 @@ export const WORKSPACE_SCOPES = [
 ];
 
 export const ROOT_DRIVE_FOLDER_NAME = 'Intel SFI Module Studio';
-const GOOGLE_CLIENT_ID_STORAGE_KEY = 'intel_sfi_google_client_id';
-export const DEFAULT_CONFIGURED_OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId || '';
+export {
+  DEFAULT_CONFIGURED_OAUTH_CLIENT_ID,
+  validateGoogleClientIdFormat,
+  type GoogleClientIdSource,
+  type ResolvedGoogleClientId,
+};
 
 export interface GoogleUserProfile {
   displayName: string;
@@ -80,13 +95,11 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const firebaseGoogleProvider = new GoogleAuthProvider();
 WORKSPACE_SCOPES.forEach((scope) => firebaseGoogleProvider.addScope(scope));
+firebaseGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Access token & user session are held STRICTLY in JS memory (never localStorage/sessionStorage)
 let isSigningIn = false;
-let cachedAccessToken: string | null = null;
-let cachedUserProfile: GoogleUserProfile | null = null;
-let cachedRootFolder: { id: string; webViewLink: string } | null = null;
-const cachedModuleSubFolders = new Map<string, { id: string; name: string; webViewLink: string }>();
+const sessionStore = createWorkspaceSessionStore();
 
 // ================= GOOGLE_CLIENT_ID SETTINGS (localStorage + ENV fallback) =================
 
@@ -111,24 +124,33 @@ export function saveCustomGoogleClientId(clientId: string): void {
   }
 }
 
+export function clearCustomGoogleClientId(): void {
+  try {
+    localStorage.removeItem(GOOGLE_CLIENT_ID_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getEnvGoogleClientId(): string {
   const envVal = (import.meta.env?.VITE_GOOGLE_CLIENT_ID as string | undefined) || '';
   return envVal.trim();
 }
 
-export function getEffectiveGoogleClientId(): string {
-  return (
-    getSavedCustomGoogleClientId() ||
-    getEnvGoogleClientId() ||
-    DEFAULT_CONFIGURED_OAUTH_CLIENT_ID
-  );
+export function getGoogleClientIdResolution(): ResolvedGoogleClientId {
+  return resolveGoogleClientId({
+    envClientId: getEnvGoogleClientId(),
+    localStorageClientId: getSavedCustomGoogleClientId(),
+    defaultClientId: DEFAULT_CONFIGURED_OAUTH_CLIENT_ID,
+  });
 }
 
-export function getGoogleClientIdSource(): 'localStorage' | 'env' | 'default' | 'none' {
-  if (getSavedCustomGoogleClientId()) return 'localStorage';
-  if (getEnvGoogleClientId()) return 'env';
-  if (DEFAULT_CONFIGURED_OAUTH_CLIENT_ID) return 'default';
-  return 'none';
+export function getEffectiveGoogleClientId(): string {
+  return getGoogleClientIdResolution().clientId;
+}
+
+export function getGoogleClientIdSource(): GoogleClientIdSource {
+  return getGoogleClientIdResolution().source;
 }
 
 // ================= AUTHENTICATION (Google Identity Services + Profile Fetch) =================
@@ -138,18 +160,21 @@ export function initGoogleAuth(
   onAuthFailure?: () => void
 ) {
   return onAuthStateChanged(auth, (fbUser: User | null) => {
-    if (cachedUserProfile && cachedAccessToken) {
-      onAuthSuccess?.(cachedUserProfile, cachedAccessToken);
+    const activeToken = sessionStore.getAccessToken();
+    const activeProfile = sessionStore.getUserProfile();
+    if (activeProfile && activeToken) {
+      onAuthSuccess?.(activeProfile, activeToken);
       return;
     }
-    if (fbUser && cachedAccessToken) {
-      cachedUserProfile = {
+    if (fbUser && activeToken) {
+      const nextProfile: GoogleUserProfile = {
         displayName: fbUser.displayName || 'Pengguna Google',
         email: fbUser.email || '',
         photoURL: fbUser.photoURL || undefined,
       };
-      onAuthSuccess?.(cachedUserProfile, cachedAccessToken);
-    } else if (!isSigningIn && !cachedAccessToken) {
+      sessionStore.setSession(nextProfile, activeToken);
+      onAuthSuccess?.(nextProfile, activeToken);
+    } else if (!isSigningIn && !activeToken) {
       onAuthFailure?.();
     }
   });
@@ -183,11 +208,14 @@ async function fetchGoogleProfileFromDrive(accessToken: string): Promise<GoogleU
   };
 }
 
-function requestGisAccessToken(clientId: string): Promise<string> {
+function requestGisAccessToken(
+  clientId: string,
+  source: GoogleClientIdSource
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const oauth2 = window.google?.accounts?.oauth2;
     if (!oauth2?.initTokenClient) {
-      reject(new Error('GIS_UNAVAILABLE'));
+      reject(mapGoogleOAuthError('GIS_UNAVAILABLE', { clientId, source }));
       return;
     }
 
@@ -199,13 +227,8 @@ function requestGisAccessToken(clientId: string): Promise<string> {
         if (settled) return;
         settled = true;
         if (response.error || !response.access_token) {
-          reject(
-            new Error(
-              response.error_description ||
-                response.error ||
-                'Otorisasi Google dibatalkan atau gagal memperoleh access token.'
-            )
-          );
+          const rawErr = `${response.error || ''} ${response.error_description || ''}`.trim();
+          reject(mapGoogleOAuthError(rawErr || 'Otorisasi Google gagal memperoleh access token.', { clientId, source }));
           return;
         }
         resolve(response.access_token);
@@ -213,17 +236,13 @@ function requestGisAccessToken(clientId: string): Promise<string> {
       error_callback: (err) => {
         if (settled) return;
         settled = true;
-        if (err?.type === 'popup_closed') {
-          reject(new Error('Jendela login Google ditutup sebelum proses selesai.'));
-        } else if (err?.type === 'popup_failed_to_open') {
-          reject(new Error('Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini.'));
-        } else {
-          reject(new Error(err?.message || 'Gagal membuka autentikasi Google Identity Services.'));
-        }
+        const rawErr = `${err?.type || ''} ${err?.message || ''}`.trim();
+        reject(mapGoogleOAuthError(rawErr || 'Gagal membuka autentikasi Google Identity Services.', { clientId, source }));
       },
     });
 
-    tokenClient.requestAccessToken({ prompt: cachedAccessToken ? '' : 'select_account' });
+    // Always use select_account so users can switch between personal Gmail & school/org Google accounts
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
   });
 }
 
@@ -231,10 +250,11 @@ export async function signInWithGoogleWorkspace(): Promise<{
   user: GoogleUserProfile;
   accessToken: string;
 }> {
-  const clientId = getEffectiveGoogleClientId();
-  if (!clientId) {
+  const resolved = getGoogleClientIdResolution();
+  if (!resolved.clientId || !resolved.validation.valid) {
     throw new Error(
-      'Google Client ID belum diatur. Klik ikon gerigi di samping tombol Login untuk memasukkan GOOGLE_CLIENT_ID.'
+      resolved.validation.reason ||
+        'Google Client ID belum diatur atau tidak valid. Klik ikon gerigi untuk memperbarui konfigurasi.'
     );
   }
 
@@ -243,50 +263,53 @@ export async function signInWithGoogleWorkspace(): Promise<{
 
     // Prefer official Google Identity Services (google.accounts.oauth2.initTokenClient)
     if (window.google?.accounts?.oauth2?.initTokenClient) {
-      const accessToken = await requestGisAccessToken(clientId);
-      const profile = await fetchGoogleProfileFromDrive(accessToken);
-      cachedAccessToken = accessToken;
-      cachedUserProfile = profile;
-      cachedRootFolder = null;
-      cachedModuleSubFolders.clear();
-      return { user: profile, accessToken };
+      try {
+        const accessToken = await requestGisAccessToken(resolved.clientId, resolved.source);
+        const profile = await fetchGoogleProfileFromDrive(accessToken);
+        sessionStore.setSession(profile, accessToken);
+        return { user: profile, accessToken };
+      } catch (gisErr) {
+        const rawMsg = gisErr instanceof Error ? gisErr.message : String(gisErr);
+        if (classifyGoogleOAuthErrorCode(rawMsg) !== 'GIS_UNAVAILABLE') {
+          throw gisErr;
+        }
+      }
     }
 
-    // Graceful fallback to Firebase Auth Google Popup when GIS script hasn't loaded yet
-    const result = await signInWithPopup(auth, firebaseGoogleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Gagal memperoleh token akses Google Workspace. Coba masuk kembali.');
+    // Graceful fallback to Firebase Auth Google Popup when GIS script is unavailable
+    try {
+      const result = await signInWithPopup(auth, firebaseGoogleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Gagal memperoleh token akses Google Workspace melalui Firebase fallback. Coba masuk kembali.');
+      }
+      const profile: GoogleUserProfile = {
+        displayName: result.user.displayName || 'Pengguna Google',
+        email: result.user.email || '',
+        photoURL: result.user.photoURL || undefined,
+      };
+      sessionStore.setSession(profile, credential.accessToken);
+      return { user: profile, accessToken: credential.accessToken };
+    } catch (fbErr) {
+      const rawFb = fbErr instanceof Error ? `${(fbErr as { code?: string }).code || ''} ${fbErr.message}` : String(fbErr);
+      throw mapGoogleOAuthError(rawFb, { clientId: resolved.clientId, source: resolved.source });
     }
-    const profile: GoogleUserProfile = {
-      displayName: result.user.displayName || 'Pengguna Google',
-      email: result.user.email || '',
-      photoURL: result.user.photoURL || undefined,
-    };
-    cachedAccessToken = credential.accessToken;
-    cachedUserProfile = profile;
-    cachedRootFolder = null;
-    cachedModuleSubFolders.clear();
-    return { user: profile, accessToken: credential.accessToken };
   } finally {
     isSigningIn = false;
   }
 }
 
 export function getGoogleAccessToken(): string | null {
-  return cachedAccessToken;
+  return sessionStore.getAccessToken();
 }
 
 export function getCachedGoogleUser(): GoogleUserProfile | null {
-  return cachedUserProfile;
+  return sessionStore.getUserProfile();
 }
 
 export async function signOutGoogleWorkspace(): Promise<void> {
-  const tokenToRevoke = cachedAccessToken;
-  cachedAccessToken = null;
-  cachedUserProfile = null;
-  cachedRootFolder = null;
-  cachedModuleSubFolders.clear();
+  const tokenToRevoke = sessionStore.getAccessToken();
+  sessionStore.clearSession();
 
   if (tokenToRevoke && window.google?.accounts?.oauth2?.revoke) {
     try {
@@ -303,10 +326,7 @@ export async function signOutGoogleWorkspace(): Promise<void> {
 }
 
 function requireToken(): string {
-  if (!cachedAccessToken) {
-    throw new Error('Silakan klik "Login dengan Google" terlebih dahulu untuk menghubungkan Google Drive, Docs, dan Slides.');
-  }
-  return cachedAccessToken;
+  return sessionStore.requireToken();
 }
 
 // ================= GOOGLE DRIVE FOLDER & FILE MANAGEMENT =================
@@ -345,7 +365,8 @@ function getWorkingFileMimeType(
 async function ensureRootSfiFolder(
   token: string
 ): Promise<{ id: string; webViewLink: string }> {
-  if (cachedRootFolder) return cachedRootFolder;
+  const existingRoot = sessionStore.getRootFolder();
+  if (existingRoot) return existingRoot;
 
   const query = `mimeType = 'application/vnd.google-apps.folder' and name = '${ROOT_DRIVE_FOLDER_NAME}' and trashed = false`;
   const searchRes = await fetch(
@@ -359,11 +380,12 @@ async function ensureRootSfiFolder(
     const searchData = await searchRes.json();
     const existing = searchData?.files?.[0];
     if (existing?.id) {
-      cachedRootFolder = {
+      const folderInfo = {
         id: existing.id,
         webViewLink: existing.webViewLink || `https://drive.google.com/drive/folders/${existing.id}`,
       };
-      return cachedRootFolder;
+      sessionStore.setRootFolder(folderInfo);
+      return folderInfo;
     }
   }
 
@@ -390,11 +412,12 @@ async function ensureRootSfiFolder(
   }
 
   const created = await createRes.json();
-  cachedRootFolder = {
+  const folderInfo = {
     id: created.id,
     webViewLink: created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`,
   };
-  return cachedRootFolder;
+  sessionStore.setRootFolder(folderInfo);
+  return folderInfo;
 }
 
 async function ensureModuleSubFolder(
@@ -405,7 +428,7 @@ async function ensureModuleSubFolder(
   const subFolderName = `${safeTitle} - Intel SFI (${getTodayIsoDate()})`;
   const cacheKey = `${safeTitle}__${pkg.metadata.age_group}`;
 
-  const cached = cachedModuleSubFolders.get(cacheKey);
+  const cached = sessionStore.getModuleSubFolder(cacheKey);
   if (cached) return cached;
 
   const rootFolder = await ensureRootSfiFolder(token);
@@ -429,7 +452,7 @@ async function ensureModuleSubFolder(
         name: existing.name || subFolderName,
         webViewLink: existing.webViewLink || `https://drive.google.com/drive/folders/${existing.id}`,
       };
-      cachedModuleSubFolders.set(cacheKey, info);
+      sessionStore.setModuleSubFolder(cacheKey, info);
       return info;
     }
   }
@@ -463,7 +486,7 @@ async function ensureModuleSubFolder(
     name: created.name || subFolderName,
     webViewLink: created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`,
   };
-  cachedModuleSubFolders.set(cacheKey, info);
+  sessionStore.setModuleSubFolder(cacheKey, info);
   return info;
 }
 
@@ -567,8 +590,9 @@ export async function saveModulePackageToDrive(
     parentFolderId: subFolder.id,
   });
 
-  // 2. Upload all practice files from working_files_bundle (.py, .csv, .md, .ipynb)
-  const workingFiles = pkg.working_files_bundle || [];
+  // 2. Upload all practice files from working_files_bundle (.py, .csv, .md, .ipynb) only when READY
+  const workingFiles =
+    getArtifactReadiness(pkg).workingFiles === 'READY' ? pkg.working_files_bundle || [] : [];
   for (const wf of workingFiles) {
     await uploadMultipartDriveFile(token, {
       name: wf.filename,
@@ -642,6 +666,9 @@ export async function loadDriveDraft(fileId: string): Promise<SfiModulePackageV2
 export async function exportEducatorGuideToDocs(
   pkg: SfiModulePackageV2
 ): Promise<WorkspaceExportResult> {
+  if (getArtifactReadiness(pkg).educatorGuide !== 'READY') {
+    throw new Error('Panduan Pendidik belum di-generate (status: NOT_GENERATED).');
+  }
   const token = requireToken();
   const subFolder = await ensureModuleSubFolder(token, pkg);
   const result = await pushEducatorGuideToGoogleDocs(pkg, token);
@@ -659,6 +686,11 @@ export async function exportEducatorGuideToDocs(
 export async function exportStudentWorksheetToDocs(
   pkg: SfiModulePackageV2
 ): Promise<WorkspaceExportResult> {
+  if (getArtifactReadiness(pkg).studentWorksheet !== 'READY' || pkg.student_worksheet.tasks.length === 0) {
+    throw new Error(
+      'Student Worksheet belum di-generate (status: NOT_GENERATED). Buat Student Worksheet terlebih dahulu sebelum mengekspor ke Google Docs.'
+    );
+  }
   const token = requireToken();
   const subFolder = await ensureModuleSubFolder(token, pkg);
   const result = await pushStudentWorksheetToGoogleDocs(pkg, token);
@@ -695,6 +727,11 @@ function hexToSlideRgb(hex: string): { red: number; green: number; blue: number 
 export async function exportTeacherDeckToSlides(
   pkg: SfiModulePackageV2
 ): Promise<WorkspaceExportResult> {
+  if (getArtifactReadiness(pkg).teacherDeck !== 'READY' || pkg.teacher_deck_slides.length === 0) {
+    throw new Error(
+      'Teacher Deck belum di-generate (status: NOT_GENERATED). Buat Teacher Deck terlebih dahulu sebelum mengekspor ke Google Slides.'
+    );
+  }
   const token = requireToken();
   const subFolder = await ensureModuleSubFolder(token, pkg);
   const deckTitle = `Teacher Deck Intel SFI - ${pkg.metadata.title} (${pkg.metadata.age_group})`;

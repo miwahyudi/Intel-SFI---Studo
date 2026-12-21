@@ -384,8 +384,29 @@ export function TeacherDeckTab({
 
   if (!currentSlide) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-        Belum ada slide pada Teacher Deck. Jalankan generator atau sunting JSON pada Tab 4.
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
+          Status: NOT_GENERATED
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-bold text-slate-900">
+            Teacher Deck (16:9) Belum Di-Generate
+          </h3>
+          <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+            Panduan Pendidik (Tahap 1) sudah siap. Anda dapat membuat Teacher Deck 16:9 secara on-demand (1 panggilan AI) tanpa mengulang Tahap 1.
+          </p>
+        </div>
+        <div>
+          <button
+            type="button"
+            disabled={isRegenerating}
+            onClick={() => void onRegenerateStage2('Bangun Teacher Deck 16:9 sinkron 100% dengan Panduan Pendidik Tahap 1.')}
+            className="px-4 py-2.5 rounded-lg bg-[#0068B5] hover:bg-[#00518F] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2"
+          >
+            {isRegenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Presentation className="w-4 h-4" />}
+            {isRegenerating ? 'Menyusun Teacher Deck...' : 'Buat Teacher Deck Sekarang (1 Panggilan AI)'}
+          </button>
+        </div>
       </div>
     );
   }
